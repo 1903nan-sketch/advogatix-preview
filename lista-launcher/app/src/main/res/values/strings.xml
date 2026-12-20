@@ -33,6 +33,14 @@
     <string name="icons_none">Sem ícones</string>
     <string name="settings_keyboard">Teclado ao abrir a lista</string>
     <string name="settings_edge">Rolar pela borda direita</string>
+    <string name="settings_add_widget">Adicionar widget</string>
+    <string name="widgets_title">Escolha um widget</string>
+    <string name="widgets_none">Nenhum widget disponível</string>
+    <string name="widget_failed">Não foi possível adicionar o widget</string>
+    <string name="widget_taller">Aumentar altura</string>
+    <string name="widget_shorter">Diminuir altura</string>
+    <string name="widget_remove">Remover widget</string>
+    <string name="widget_default_name">Widget</string>
     <string name="settings_wallpaper">Papel de parede</string>
     <string name="settings_default">Usar como tela inicial padrão</string>
     <string name="settings_android">Configurações do Android</string>

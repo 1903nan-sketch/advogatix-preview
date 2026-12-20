@@ -79,6 +79,7 @@ class ScreenshotTest {
     @After fun reset() {
         MainActivity.testApps = null
         MainActivity.testIcons = null
+        MainActivity.testWidgetFactory = null
     }
 
     /** Ícone de mentira: quadrado arredondado colorido com a inicial do app. */
@@ -299,5 +300,55 @@ class ScreenshotTest {
         assertTrue("deveria mostrar os recentes", dialog?.isShowing == true)
         assertEquals("Recentes", dialog!!.findViewById<android.widget.TextView>(R.id.sheetTitle).text.toString())
         capture(a, "11-recentes.png", withDialog = true)
+    }
+
+    /** Barra de pesquisa de mentira, só para ver o encaixe do widget na tela. */
+    private fun fakeSearchBar(ctx: Context): View {
+        val bar = android.widget.TextView(ctx).apply {
+            text = "G      Pesquisar"
+            textSize = 16f
+            setTextColor(Color.rgb(60, 64, 67))
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(48, 0, 48, 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.argb(235, 255, 255, 255))
+                cornerRadius = 200f
+            }
+        }
+        return android.widget.FrameLayout(ctx).apply {
+            setPadding(24, 12, 24, 12)
+            addView(bar, android.widget.FrameLayout.LayoutParams(-1, -1))
+        }
+    }
+
+    @Test fun widget() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("lista", Context.MODE_PRIVATE).edit()
+            .putString("widgets", "7:0").commit()
+        MainActivity.testWidgetFactory = { _ -> fakeSearchBar(RuntimeEnvironment.getApplication()) }
+        val a = start(listOf("Telefone", "WhatsApp", "Câmera", "Chrome"))
+        val widgets = a.findViewById<android.widget.LinearLayout>(R.id.widgets)
+        assertEquals("o widget salvo deveria voltar ao abrir", 1, widgets.childCount)
+        capture(a, "12-widget.png")
+
+        // Tocar e segurar no widget: menu do widget.
+        val frame = widgets.getChildAt(0)
+        val loc = IntArray(2)
+        frame.getLocationOnScreen(loc)
+        val x = loc[0] + frame.width / 2f
+        val y = loc[1] + frame.height / 2f
+        val t = SystemClock.uptimeMillis()
+        touch(a, MotionEvent.ACTION_DOWN, x, y, t)
+        idle(800)
+        val dialog = ShadowDialog.getLatestDialog()
+        assertTrue("toque longo deveria abrir o menu do widget", dialog?.isShowing == true)
+        touch(a, MotionEvent.ACTION_UP, x, y, t)
+        capture(a, "13-menu-widget.png", withDialog = true)
+
+        // Remover pelo menu.
+        val items = dialog!!.findViewById<android.widget.LinearLayout>(R.id.sheetItems)
+        items.getChildAt(items.childCount - 1).performClick()
+        idle()
+        assertEquals(0, widgets.childCount)
+        assertEquals("", RuntimeEnvironment.getApplication().getSharedPreferences("lista", Context.MODE_PRIVATE).getString("widgets", ""))
     }
 }

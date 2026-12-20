@@ -3,7 +3,7 @@
 Tela inicial em forma de lista: o relógio, a data e os apps que você escolher, com ícones pequenos
 (coloridos, discretos em preto e branco ou sem ícones, nas opções).
 
-**APK pronto:** [`apk/Lista-Launcher-1.5.apk`](apk/Lista-Launcher-1.5.apk) (~140 KB, Android 8.0 ou mais novo)
+**APK pronto:** [`apk/Lista-Launcher-1.6.apk`](apk/Lista-Launcher-1.6.apk) (~140 KB, Android 8.0 ou mais novo)
 
 | Tela inicial | Arrastando na tela | Arrastando na borda | Menu do app |
 |---|---|---|---|
@@ -26,6 +26,8 @@ Tela inicial em forma de lista: o relógio, a data e os apps que você escolher,
 | Tela inicial | tocar e arrastar na borda direita (tracinho) | pula direto pelas letras, A a Z |
 | Tela inicial | tocar e segurar um espaço vazio | opções (borda direita, deslizar para baixo, teclado, apps ocultos, papel de parede) |
 | Tela inicial | tocar no relógio / na data | abre alarmes / agenda |
+| Tela inicial | segurar a tela → Adicionar widget | coloca um widget de outro app abaixo do relógio (ex.: barra de pesquisa do Google) |
+| Tela inicial | tocar e segurar um widget | aumentar/diminuir altura ou remover |
 | Tela inicial | tocar e segurar um app fixado | mover, renomear, remover, atalhos do app |
 | Lista | digitar na busca | filtra na hora (ignora acentos, aceita iniciais: "gm" → Google Maps) |
 | Lista | Enter no teclado | abre o primeiro resultado (ou busca na web se nada for encontrado) |

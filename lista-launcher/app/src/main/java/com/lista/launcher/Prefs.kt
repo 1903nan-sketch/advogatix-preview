@@ -32,6 +32,15 @@ class Prefs(context: Context) {
         get() = IconCache.Style.entries.getOrElse(sp.getInt(KEY_ICON_STYLE, 0)) { IconCache.Style.COLOR }
         set(value) = sp.edit().putInt(KEY_ICON_STYLE, value.ordinal).apply()
 
+    /** Widgets da tela inicial, em ordem: id do widget -> altura em dp (0 = padrão do widget). */
+    var widgets: List<Pair<Int, Int>>
+        get() = sp.getString(KEY_WIDGETS, "").orEmpty().split('\n').mapNotNull { line ->
+            val parts = line.split(':')
+            val id = parts.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+            id to (parts.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
+        set(value) = sp.edit().putString(KEY_WIDGETS, value.joinToString("\n") { "${it.first}:${it.second}" }).apply()
+
     var initialized: Boolean
         get() = sp.getBoolean(KEY_INITIALIZED, false)
         set(value) = sp.edit().putBoolean(KEY_INITIALIZED, value).apply()
@@ -66,6 +75,7 @@ class Prefs(context: Context) {
         const val KEY_SWIPE_DOWN_SEARCH = "swipe_down_search"
         const val KEY_HISTORY = "launch_history"
         const val KEY_ICON_STYLE = "icon_style"
+        const val KEY_WIDGETS = "widgets"
         const val MAX_HISTORY = 20
     }
 }

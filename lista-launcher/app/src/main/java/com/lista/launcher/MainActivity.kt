@@ -5,6 +5,10 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.AppOpsManager
 import android.app.SearchManager
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.app.role.RoleManager
@@ -21,6 +25,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
+import android.os.UserManager
+import android.util.SizeF
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -35,6 +41,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.AnimationUtils
 import android.view.animation.DecelerateInterpolator
@@ -67,6 +74,11 @@ class MainActivity : Activity() {
     private lateinit var imm: InputMethodManager
     private lateinit var sheet: Sheet
     private lateinit var icons: IconCache
+    private lateinit var widgetManager: AppWidgetManager
+    private lateinit var widgetHost: AppWidgetHost
+    private lateinit var widgetsView: LinearLayout
+    /** Widget no meio da adição (esperando permissão ou configuração). */
+    private var pendingWidgetId = -1
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -158,6 +170,8 @@ class MainActivity : Activity() {
         imm = getSystemService(InputMethodManager::class.java)!!
         sheet = Sheet(this)
         icons = IconCache(this)
+        widgetManager = AppWidgetManager.getInstance(this)
+        widgetHost = AppWidgetHost(applicationContext, WIDGET_HOST_ID)
         edgeEnabled = prefs.edgeScroll
         iconStyle = prefs.iconStyle
 
@@ -167,6 +181,7 @@ class MainActivity : Activity() {
         homeEdge = findViewById(R.id.homeEdge)
         edgePill = findViewById(R.id.edgePill)
         bottomZone = findViewById(R.id.bottomZone)
+        widgetsView = findViewById(R.id.widgets)
         favoritesView = findViewById(R.id.favorites)
         homeEmpty = findViewById(R.id.homeEmpty)
         defaultBanner = findViewById(R.id.defaultBanner)
@@ -181,6 +196,7 @@ class MainActivity : Activity() {
 
         setupWindow()
         setupHome()
+        restoreWidgets()
         setupDrawer()
         gestures = GestureDetector(this, SwipeListener())
         ViewConfiguration.get(this).let {
@@ -198,10 +214,22 @@ class MainActivity : Activity() {
         defaultBanner.visibility = if (isDefaultHome()) View.GONE else View.VISIBLE
     }
 
+    override fun onStart() {
+        super.onStart()
+        try {
+            widgetHost.startListening() // widgets voltam a se atualizar
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         // Ao abrir um app (ou apagar a tela), volta para a tela inicial limpa.
         closeDrawer(animate = false)
+        try {
+            widgetHost.stopListening()
+        } catch (_: Exception) {
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -227,6 +255,201 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_HOME_ROLE && resultCode != RESULT_OK && !isDefaultHome()) {
             openHomeSettings()
+        }
+        if (requestCode == REQ_BIND_WIDGET || requestCode == REQ_CONFIGURE_WIDGET) {
+            val id = pendingWidgetId
+            pendingWidgetId = -1
+            if (id == -1) return
+            if (resultCode != RESULT_OK) {
+                widgetHost.deleteAppWidgetId(id)
+            } else if (requestCode == REQ_BIND_WIDGET) {
+                val info = widgetManager.getAppWidgetInfo(id)
+                if (info == null) widgetHost.deleteAppWidgetId(id) else configureOrAddWidget(id, info)
+            } else {
+                finishAddWidget(id)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ widgets
+
+    private fun showWidgetPicker() {
+        val userManager = getSystemService(UserManager::class.java)!!
+        val pm = packageManager
+        val providers = userManager.userProfiles.flatMap { user ->
+            try {
+                widgetManager.getInstalledProvidersForProfile(user)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }.filter {
+            Build.VERSION.SDK_INT < 28 || it.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER == 0
+        }
+        if (providers.isEmpty()) {
+            toast(getString(R.string.widgets_none))
+            return
+        }
+        fun appName(pkg: String) = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+        val iconPx = dp(SHEET_ICON_DP)
+        val entries = providers.map { info ->
+            Triple(info, info.loadLabel(pm) ?: "", appName(info.provider.packageName))
+        }.sortedWith(
+            // A barra de pesquisa do Google primeiro; depois por app e nome do widget.
+            compareBy<Triple<AppWidgetProviderInfo, String, String>>(
+                { if (it.first.provider.packageName == GOOGLE_SEARCH_PACKAGE) 0 else 1 },
+                { it.third.lowercase() },
+                { it.second.lowercase() },
+            ),
+        )
+        val items = entries.map { (info, label, app) ->
+            val icon = try {
+                info.loadIcon(this, resources.displayMetrics.densityDpi)?.apply { setBounds(0, 0, iconPx, iconPx) }
+            } catch (_: Exception) {
+                null
+            }
+            Sheet.Item(label.ifBlank { app }, detail = app, icon = icon) { addWidget(info) }
+        }
+        sheet.show(getString(R.string.widgets_title), items)
+    }
+
+    private fun addWidget(info: AppWidgetProviderInfo) {
+        val id = widgetHost.allocateAppWidgetId()
+        val bound = try {
+            widgetManager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
+        } catch (_: Exception) {
+            false
+        }
+        if (bound) {
+            configureOrAddWidget(id, info)
+            return
+        }
+        // Primeira vez: o Android pergunta se o Lista pode criar widgets.
+        pendingWidgetId = id
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+        try {
+            startActivityForResult(intent, REQ_BIND_WIDGET)
+        } catch (_: Exception) {
+            pendingWidgetId = -1
+            widgetHost.deleteAppWidgetId(id)
+            toast(getString(R.string.widget_failed))
+        }
+    }
+
+    private fun configureOrAddWidget(id: Int, info: AppWidgetProviderInfo) {
+        val optional = Build.VERSION.SDK_INT >= 31 &&
+            info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
+        if (info.configure == null || optional) {
+            finishAddWidget(id)
+            return
+        }
+        pendingWidgetId = id
+        try {
+            widgetHost.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIGURE_WIDGET, null)
+        } catch (_: Exception) {
+            pendingWidgetId = -1
+            widgetHost.deleteAppWidgetId(id)
+            toast(getString(R.string.widget_failed))
+        }
+    }
+
+    private fun finishAddWidget(id: Int) {
+        prefs.widgets = prefs.widgets + (id to 0)
+        if (!addWidgetView(id, 0)) toast(getString(R.string.widget_failed))
+    }
+
+    private fun restoreWidgets() {
+        val kept = ArrayList<Pair<Int, Int>>()
+        for ((id, height) in prefs.widgets) {
+            if (addWidgetView(id, height)) {
+                kept += id to height
+            } else {
+                // App do widget foi desinstalado: libera o espaço.
+                try {
+                    widgetHost.deleteAppWidgetId(id)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (kept != prefs.widgets) prefs.widgets = kept
+    }
+
+    private fun addWidgetView(id: Int, heightDp: Int): Boolean {
+        val info = widgetManager.getAppWidgetInfo(id)
+        val view: View = testWidgetFactory?.invoke(id)
+            ?: info?.let {
+                try {
+                    widgetHost.createView(this, id, it)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            ?: return false
+        val height = if (heightDp > 0) heightDp else defaultWidgetHeight(info)
+        val frame = WidgetFrame(this).apply {
+            tag = id
+            addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            onLongPress = { showWidgetMenu(id, info) }
+        }
+        widgetsView.addView(
+            frame,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(height)).apply { topMargin = dp(8) },
+        )
+        (view as? AppWidgetHostView)?.let { updateWidgetSize(it, height) }
+        return true
+    }
+
+    private fun defaultWidgetHeight(info: AppWidgetProviderInfo?): Int {
+        val minDp = info?.let { (it.minHeight / resources.displayMetrics.density).toInt() } ?: 0
+        return minDp.coerceIn(WIDGET_MIN_DP, 320)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateWidgetSize(view: AppWidgetHostView, heightDp: Int) {
+        val density = resources.displayMetrics.density
+        val widthDp = (resources.displayMetrics.widthPixels - homePad.left - homePad.right) / density + 32
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                view.updateAppWidgetSize(Bundle(), listOf(SizeF(widthDp, heightDp.toFloat())))
+            } else {
+                view.updateAppWidgetSize(null, widthDp.toInt(), heightDp, widthDp.toInt(), heightDp)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showWidgetMenu(id: Int, info: AppWidgetProviderInfo?) {
+        homeDrag = HomeDrag.NONE
+        val title = info?.loadLabel(packageManager)?.takeIf { it.isNotBlank() } ?: getString(R.string.widget_default_name)
+        val items = listOf(
+            Sheet.Item(getString(R.string.widget_taller)) { resizeWidget(id, +WIDGET_STEP_DP) },
+            Sheet.Item(getString(R.string.widget_shorter)) { resizeWidget(id, -WIDGET_STEP_DP) },
+            Sheet.Item(getString(R.string.widget_remove), group = 1, danger = true) { removeWidget(id) },
+        )
+        sheet.show(title, items)
+    }
+
+    private fun resizeWidget(id: Int, deltaDp: Int) {
+        val frame = widgetsView.findViewWithTag<View>(id) ?: return
+        val current = (frame.layoutParams.height / resources.displayMetrics.density).toInt()
+        val height = (current + deltaDp).coerceIn(WIDGET_MIN_DP, 480)
+        frame.layoutParams = frame.layoutParams.apply { this.height = dp(height) }
+        prefs.widgets = prefs.widgets.map { if (it.first == id) id to height else it }
+        ((frame as? ViewGroup)?.getChildAt(0) as? AppWidgetHostView)?.let { updateWidgetSize(it, height) }
+    }
+
+    private fun removeWidget(id: Int) {
+        widgetsView.findViewWithTag<View>(id)?.let { widgetsView.removeView(it) }
+        prefs.widgets = prefs.widgets.filter { it.first != id }
+        try {
+            widgetHost.deleteAppWidgetId(id)
+        } catch (_: Exception) {
         }
     }
 
@@ -1042,6 +1265,7 @@ class MainActivity : Activity() {
     }
 
     private fun showFavoriteMenu(app: AppEntry) {
+        homeDrag = HomeDrag.NONE
         val favs = prefs.favorites.filter { byKey.containsKey(it) }
         val index = favs.indexOf(app.key)
         val items = ArrayList(shortcutItems(app))
@@ -1090,6 +1314,7 @@ class MainActivity : Activity() {
         getString(if (prefs.swipeDownSearch) R.string.swipe_down_search else R.string.swipe_down_notifications)
 
     private fun showSettings() {
+        homeDrag = HomeDrag.NONE
         val hiddenCount = prefs.hidden.count { byKey.containsKey(it) }
         val items = ArrayList<Sheet.Item>()
         items += Sheet.Item(
@@ -1120,6 +1345,7 @@ class MainActivity : Activity() {
             detail.text = yesNo(prefs.autoKeyboard)
         }
         items += Sheet.Item(getString(R.string.settings_hidden), detail = hiddenCount.toString()) { showHiddenApps() }
+        items += Sheet.Item(getString(R.string.settings_add_widget), group = 1) { showWidgetPicker() }
         items += Sheet.Item(getString(R.string.settings_wallpaper), group = 1) {
             safeStart(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), getString(R.string.settings_wallpaper)))
         }
@@ -1194,12 +1420,21 @@ class MainActivity : Activity() {
         private const val MAX_RECENTS = 8
         private const val RECENTS_WINDOW_MS = 3L * 24 * 60 * 60 * 1000
         private const val REQ_HOME_ROLE = 42
+        private const val REQ_BIND_WIDGET = 43
+        private const val REQ_CONFIGURE_WIDGET = 44
+        private const val WIDGET_HOST_ID = 1024
+        private const val WIDGET_MIN_DP = 48
+        private const val WIDGET_STEP_DP = 24
+        private const val GOOGLE_SEARCH_PACKAGE = "com.google.android.googlequicksearchbox"
         private const val MIN_APPS_FOR_RAIL = 12
         /** Largura da faixa na borda direita que começa a rolagem. */
         private const val EDGE_ZONE_DP = 36
 
         /** Só para testes: substitui a leitura dos apps instalados. */
         internal var testApps: List<RawApp>? = null
+
+        /** Só para testes: troca o widget de verdade por uma view qualquer. */
+        internal var testWidgetFactory: ((Int) -> View)? = null
 
         /** Só para testes: ícones falsos (os apps de teste não têm ícone de verdade). */
         internal var testIcons: ((RawApp) -> android.graphics.drawable.Drawable?)? = null

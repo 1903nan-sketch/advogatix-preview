@@ -152,3 +152,14 @@ class Sheet(private val activity: Activity) {
         dialog.show()
     }
 }
+
+/** Lista do painel: rola quando passa de 70% da altura da tela (ex.: escolher widget). */
+class MaxHeightScrollView @JvmOverloads constructor(context: android.content.Context, attrs: android.util.AttributeSet? = null) :
+    android.widget.ScrollView(context, attrs) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val max = (resources.displayMetrics.heightPixels * 0.7f).toInt()
+        val size = View.MeasureSpec.getSize(heightMeasureSpec)
+        val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) max else minOf(size, max)
+        super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+    }
+}
