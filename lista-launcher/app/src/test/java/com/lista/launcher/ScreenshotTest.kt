@@ -118,6 +118,23 @@ class ScreenshotTest {
     }
 
     private fun wallpaper(c: Canvas, w: Int, h: Int, light: Boolean) {
+        // Prévia local com uma imagem qualquer como papel de parede (não vai para o repositório).
+        val file = System.getenv("SCREENSHOT_WALLPAPER")
+        if (!light && file != null && File(file).exists()) {
+            val src = android.graphics.BitmapFactory.decodeFile(file)
+            val crop = System.getenv("SCREENSHOT_WALLPAPER_CROP")?.split(',')?.map { it.trim().toInt() }
+            val r = if (crop != null && crop.size == 4) android.graphics.Rect(crop[0], crop[1], crop[2], crop[3])
+            else android.graphics.Rect(0, 0, src.width, src.height)
+            // Recorte central na proporção da tela.
+            val scale = maxOf(w.toFloat() / r.width(), h.toFloat() / r.height())
+            val cw = (w / scale).toInt()
+            val ch = (h / scale).toInt()
+            val cx = r.centerX()
+            val cy = r.centerY()
+            val srcRect = android.graphics.Rect(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2)
+            c.drawBitmap(src, srcRect, android.graphics.Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+            return
+        }
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         if (light) {
             p.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.rgb(236, 226, 208), Color.rgb(170, 196, 214), Shader.TileMode.CLAMP)

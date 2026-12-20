@@ -26,14 +26,35 @@ class Sheet(private val activity: Activity) {
         /** Mantém o painel aberto (ex.: liga/desliga) e permite atualizar o texto à direita. */
         val keepOpen: Boolean = false,
         val icon: Drawable? = null,
+        /** Ícone à direita, como nos menus do iPhone. */
+        val endIcon: Drawable? = null,
+        /** false para ícones coloridos (ex.: atalhos do app), que não devem ser pintados. */
+        val tintEndIcon: Boolean = true,
         val action: (detail: TextView) -> Unit,
     )
 
-    fun show(title: CharSequence?, items: List<Item>, message: CharSequence? = null): Dialog {
+    fun show(
+        title: CharSequence?,
+        items: List<Item>,
+        message: CharSequence? = null,
+        /** Ícone do app ao lado do título (menus de um app). */
+        headerIcon: Drawable? = null,
+    ): Dialog {
         val dialog = Dialog(activity, R.style.ListaSheet)
         val inflater = LayoutInflater.from(dialog.context)
         val root = inflater.inflate(R.layout.sheet, null)
         setTitle(root, title)
+        if (headerIcon != null) {
+            root.findViewById<TextView>(R.id.sheetTitle).apply {
+                isAllCaps = false
+                letterSpacing = 0f
+                textSize = 15f
+                setTextColor(activity.getColor(R.color.text_secondary))
+                setCompoundDrawablesRelative(headerIcon, null, null, null)
+                compoundDrawablePadding = dp(12)
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        }
         if (!message.isNullOrBlank()) {
             root.findViewById<TextView>(R.id.sheetMessage).apply {
                 text = message
@@ -56,6 +77,17 @@ class Sheet(private val activity: Activity) {
                 label.compoundDrawablePadding = (16 * activity.resources.displayMetrics.density).toInt()
             }
             if (item.danger) label.setTextColor(activity.getColor(R.color.danger))
+            if (item.endIcon != null) {
+                row.findViewById<android.widget.ImageView>(R.id.endIcon).apply {
+                    setImageDrawable(item.endIcon)
+                    if (item.tintEndIcon) {
+                        imageTintList = android.content.res.ColorStateList.valueOf(
+                            activity.getColor(if (item.danger) R.color.danger else R.color.text_secondary),
+                        )
+                    }
+                    visibility = View.VISIBLE
+                }
+            }
             if (item.detail != null) {
                 detail.text = item.detail
                 detail.visibility = View.VISIBLE
@@ -121,49 +153,56 @@ class Sheet(private val activity: Activity) {
     private fun divider() = View(activity).apply {
         setBackgroundColor(activity.getColor(R.color.divider))
         val dp = resources.displayMetrics.density
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt().coerceAtLeast(1)).apply {
-            setMargins((28 * dp).toInt(), (6 * dp).toInt(), (28 * dp).toInt(), (6 * dp).toInt())
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (0.7f * dp).toInt().coerceAtLeast(1)).apply {
+            setMargins((22 * dp).toInt(), (4 * dp).toInt(), (22 * dp).toInt(), (4 * dp).toInt())
         }
     }
 
+    private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
+
+    /**
+     * Mostra o painel como um cartão flutuante (afastado das bordas, cantos todos arredondados),
+     * no material escuro translúcido; o que fica atrás é desfocado quando o aparelho permite.
+     */
     private fun present(dialog: Dialog, root: View, keyboard: Boolean) {
-        // Liquid Glass: o painel é de vidro e o que fica atrás dele é desfocado (Android 12+).
+        root.background = GlassDrawable(activity, radiusDp = 30f, fill = GlassDrawable.PANEL, highlight = 0.09f)
+        root.clipToOutline = true
+        root.findViewById<View>(R.id.input)?.background =
+            GlassDrawable(activity, radiusDp = 24f, fill = 0x14FFFFFF, highlight = 0f)
+        val card = android.widget.FrameLayout(activity).apply {
+            addView(root, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+        val side = dp(CARD_MARGIN_DP)
+        card.setPadding(side, 0, side, side)
+        dialog.setContentView(card)
         val blur = Glass.blurAvailable(activity)
-        root.background = GlassDrawable(
-            activity,
-            radiusDp = 28f,
-            tint = if (blur) GlassDrawable.PANEL_TINT_BLUR else GlassDrawable.PANEL_TINT_SOLID,
-            topCornersOnly = true,
-        )
-        root.findViewById<View>(R.id.input)?.background = GlassDrawable(activity, 26f, 0x14FFFFFF, shine = 0.7f)
-        dialog.setContentView(root)
         dialog.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.BOTTOM)
+            navigationBarColor = android.graphics.Color.TRANSPARENT
             if (blur && Build.VERSION.SDK_INT >= 31) {
                 addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 attributes = attributes.apply {
-                    blurBehindRadius = (BLUR_BEHIND_DP * activity.resources.displayMetrics.density).toInt()
-                    dimAmount = 0.3f
+                    blurBehindRadius = dp(BLUR_BEHIND_DP)
+                    dimAmount = 0.35f
                 }
-                navigationBarColor = GlassDrawable.PANEL_TINT_BLUR
             }
             setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                     if (keyboard) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE else 0,
             )
         }
-        // Em telas "de ponta a ponta" (Android 15+), o painel passa por baixo da barra de
-        // navegação: completa o espaço embaixo para o conteúdo não ficar escondido.
-        val basePadding = root.paddingBottom
-        root.setOnApplyWindowInsetsListener { v, insets ->
+        // Em telas "de ponta a ponta" (Android 15+), o cartão fica acima da barra de navegação.
+        card.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
             val bottom = if (Build.VERSION.SDK_INT >= 30) {
                 insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()).bottom
             } else {
                 insets.systemWindowInsetBottom
             }
-            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, basePadding + bottom)
+            v.setPadding(side, 0, side, side + bottom)
             insets
         }
         dialog.show()
@@ -171,6 +210,7 @@ class Sheet(private val activity: Activity) {
 
     private companion object {
         const val BLUR_BEHIND_DP = 18
+        const val CARD_MARGIN_DP = 10
     }
 }
 

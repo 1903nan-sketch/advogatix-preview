@@ -2,7 +2,6 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/sheet_bg"
     android:orientation="vertical"
     android:paddingTop="10dp"
     android:paddingBottom="14dp">
@@ -11,7 +10,7 @@
         android:layout_width="36dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
-        android:layout_marginBottom="18dp"
+        android:layout_marginBottom="14dp"
         android:background="@drawable/sheet_handle" />
 
     <TextView
@@ -20,9 +19,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
-        android:paddingStart="28dp"
-        android:paddingEnd="28dp"
-        android:paddingBottom="10dp"
+        android:paddingStart="22dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="8dp"
         android:singleLine="true"
         android:textColor="@color/text_tertiary" />
 
@@ -32,8 +31,8 @@
         android:layout_height="wrap_content"
         android:fontFamily="@font/manrope_regular"
         android:lineSpacingMultiplier="1.25"
-        android:paddingStart="28dp"
-        android:paddingEnd="28dp"
+        android:paddingStart="22dp"
+        android:paddingEnd="22dp"
         android:paddingBottom="12dp"
         android:textColor="@color/text_secondary"
         android:textSize="15sp"

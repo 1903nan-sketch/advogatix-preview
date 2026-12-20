@@ -261,6 +261,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        updateDrawerBackground() // o papel de parede pode ter mudado
         defaultBanner.visibility = if (isDefaultHome()) View.GONE else View.VISIBLE
     }
 
@@ -490,9 +491,11 @@ class MainActivity : Activity() {
         homeDrag = HomeDrag.NONE
         val title = info?.loadLabel(packageManager)?.takeIf { it.isNotBlank() } ?: getString(R.string.widget_default_name)
         val items = listOf(
-            Sheet.Item(getString(R.string.widget_taller)) { resizeWidget(id, +WIDGET_STEP_DP) },
-            Sheet.Item(getString(R.string.widget_shorter)) { resizeWidget(id, -WIDGET_STEP_DP) },
-            Sheet.Item(getString(R.string.widget_remove), group = 1, danger = true) { removeWidget(id) },
+            Sheet.Item(getString(R.string.widget_taller), endIcon = menuIcon(R.drawable.ic_menu_plus)) { resizeWidget(id, +WIDGET_STEP_DP) },
+            Sheet.Item(getString(R.string.widget_shorter), endIcon = menuIcon(R.drawable.ic_menu_minus)) { resizeWidget(id, -WIDGET_STEP_DP) },
+            Sheet.Item(getString(R.string.widget_remove), group = 1, danger = true, endIcon = menuIcon(R.drawable.ic_menu_trash)) {
+                removeWidget(id)
+            },
         )
         sheet.show(title, items)
     }
@@ -1611,10 +1614,10 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ Liquid Glass
 
     private fun setupGlass() {
-        findViewById<View>(R.id.searchBar).background = GlassDrawable(this, 26f, 0x17FFFFFF)
-        defaultBanner.background = GlassDrawable(this, 22f, 0x24FFFFFF)
-        homeSearch.background = GlassDrawable(this, 20f, 0x2BFFFFFF)
-        letterBubble.background = GlassDrawable(this, 34f, 0xD91C1C21.toInt())
+        findViewById<View>(R.id.searchBar).background = GlassDrawable(this, 24f, GlassDrawable.SURFACE, highlight = 0.08f)
+        defaultBanner.background = GlassDrawable(this, 22f, GlassDrawable.ON_WALLPAPER, highlight = 0.16f)
+        homeSearch.background = GlassDrawable(this, 22f, GlassDrawable.ON_WALLPAPER, highlight = 0.16f)
+        letterBubble.background = GlassDrawable(this, 34f, GlassDrawable.PANEL, highlight = 0.1f)
         updateGlassTints()
         if (Build.VERSION.SDK_INT >= 31) {
             val listener = java.util.function.Consumer<Boolean> { enabled ->
@@ -1634,13 +1637,51 @@ class MainActivity : Activity() {
 
     /** Com desfoque, o vidro pode ser mais transparente; sem ele, mais escuro para ler bem. */
     private fun updateGlassTints() {
-        drawer.setBackgroundColor(if (blurSupported) DRAWER_TINT_BLUR else DRAWER_TINT_SOLID)
+        updateDrawerBackground()
         val inApp = Build.VERSION.SDK_INT >= 31 && prefs.glassBlur
-        folder.setBackgroundColor(if (inApp) FOLDER_TINT_BLUR else FOLDER_TINT_SOLID)
-        findViewById<View>(R.id.folderScroll).background = GlassDrawable(
-            this, 32f, if (inApp) GlassDrawable.PANEL_TINT_BLUR else GlassDrawable.PANEL_TINT_SOLID,
+        folder.setBackgroundColor(if (inApp) FOLDER_SCRIM_BLUR else FOLDER_SCRIM_SOLID)
+        findViewById<View>(R.id.folderScroll).background = GlassDrawable(this, 34f, GlassDrawable.PANEL, highlight = 0.1f)
+    }
+
+    /**
+     * Fundo da gaveta: um degradê escuro com as cores do papel de parede (como o iOS faz com o
+     * papel de parede desfocado). Fica bonito mesmo se o aparelho não desfocar; quando desfoca,
+     * a textura do papel de parede aparece de leve por baixo.
+     */
+    private fun updateDrawerBackground() {
+        var top = 0xFF16161C.toInt()
+        var bottom = 0xFF08080B.toInt()
+        if (Build.VERSION.SDK_INT >= 27) {
+            try {
+                val colors = android.app.WallpaperManager.getInstance(this)
+                    .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+                if (colors != null) {
+                    val primary = colors.primaryColor.toArgb()
+                    val secondary = (colors.secondaryColor ?: colors.primaryColor).toArgb()
+                    top = shade(primary, 0.30f)
+                    bottom = shade(secondary, 0.14f)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val alpha = if (blurSupported) 0xDD else 0xF5
+        drawer.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(withAlpha(top, alpha), withAlpha(bottom, alpha)),
         )
     }
+
+    /** Escurece uma cor mantendo o tom: [keep] é quanto do brilho original sobra. */
+    private fun shade(color: Int, keep: Float): Int {
+        fun ch(c: Int) = (c * keep).toInt().coerceIn(0, 255)
+        return android.graphics.Color.rgb(
+            ch(android.graphics.Color.red(color)),
+            ch(android.graphics.Color.green(color)),
+            ch(android.graphics.Color.blue(color)),
+        )
+    }
+
+    private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
 
     /** 0 = papel de parede nítido (tela inicial), 1 = totalmente desfocado (gaveta). */
     private fun applyBackdrop(level: Float) {
@@ -1762,7 +1803,12 @@ class MainActivity : Activity() {
     /** Atalhos do próprio app (ex.: conversas do WhatsApp), mostrados no topo do menu. */
     private fun shortcutItems(app: AppEntry): List<Sheet.Item> =
         shortcutsFor(app).map { s ->
-            Sheet.Item(s.shortLabel!!, group = 0) {
+            val icon = try {
+                launcherApps.getShortcutIconDrawable(s, resources.displayMetrics.densityDpi)
+            } catch (_: Exception) {
+                null
+            }
+            Sheet.Item(s.shortLabel!!, group = 0, endIcon = icon, tintEndIcon = false) {
                 try {
                     launcherApps.startShortcut(s, null, null)
                 } catch (_: Exception) {
@@ -1773,20 +1819,27 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ menus
 
+    private fun menuIcon(res: Int) = getDrawable(res)
+
+    /** Ícone do app ao lado do nome no topo do menu. */
+    private fun headerIcon(app: AppEntry) = icons.drawable(app.key, dp(28), libraryIconStyle())
+
     private fun showAppMenu(app: AppEntry) {
         val items = ArrayList(shortcutItems(app))
         items += if (app.key in prefs.favorites) {
-            Sheet.Item(getString(R.string.menu_remove_home), group = 1) { removeFavorite(app) }
+            Sheet.Item(getString(R.string.menu_remove_home), group = 1, endIcon = menuIcon(R.drawable.ic_menu_unpin)) { removeFavorite(app) }
         } else {
-            Sheet.Item(getString(R.string.menu_add_home), group = 1) { addFavorite(app) }
+            Sheet.Item(getString(R.string.menu_add_home), group = 1, endIcon = menuIcon(R.drawable.ic_menu_pin)) { addFavorite(app) }
         }
-        items += Sheet.Item(getString(R.string.menu_rename), group = 1) { showRename(app) }
-        items += Sheet.Item(getString(R.string.menu_hide), group = 1) { hideApp(app) }
-        items += Sheet.Item(getString(R.string.menu_info), group = 1) { openAppInfo(app) }
+        items += Sheet.Item(getString(R.string.menu_rename), group = 1, endIcon = menuIcon(R.drawable.ic_menu_edit)) { showRename(app) }
+        items += Sheet.Item(getString(R.string.menu_hide), group = 1, endIcon = menuIcon(R.drawable.ic_menu_hide)) { hideApp(app) }
+        items += Sheet.Item(getString(R.string.menu_info), group = 1, endIcon = menuIcon(R.drawable.ic_menu_info)) { openAppInfo(app) }
         if (!app.raw.isSystem && app.raw.isMainProfile) {
-            items += Sheet.Item(getString(R.string.menu_uninstall), group = 1, danger = true) { uninstall(app) }
+            items += Sheet.Item(getString(R.string.menu_uninstall), group = 2, danger = true, endIcon = menuIcon(R.drawable.ic_menu_trash)) {
+                uninstall(app)
+            }
         }
-        sheet.show(app.label, items)
+        sheet.show(app.label, items, headerIcon = headerIcon(app))
     }
 
     private fun showFavoriteMenu(app: AppEntry) {
@@ -1794,14 +1847,18 @@ class MainActivity : Activity() {
         val favs = prefs.favorites.filter { byKey.containsKey(it) }
         val index = favs.indexOf(app.key)
         val items = ArrayList(shortcutItems(app))
-        if (index > 0) items += Sheet.Item(getString(R.string.menu_move_up), group = 1) { moveFavorite(app, -1) }
-        if (index in 0 until favs.size - 1) {
-            items += Sheet.Item(getString(R.string.menu_move_down), group = 1) { moveFavorite(app, +1) }
+        if (index > 0) {
+            items += Sheet.Item(getString(R.string.menu_move_up), group = 1, endIcon = menuIcon(R.drawable.ic_menu_up)) { moveFavorite(app, -1) }
         }
-        items += Sheet.Item(getString(R.string.menu_rename), group = 1) { showRename(app) }
-        items += Sheet.Item(getString(R.string.menu_remove_home), group = 1) { removeFavorite(app) }
-        items += Sheet.Item(getString(R.string.menu_info), group = 1) { openAppInfo(app) }
-        sheet.show(app.label, items)
+        if (index in 0 until favs.size - 1) {
+            items += Sheet.Item(getString(R.string.menu_move_down), group = 1, endIcon = menuIcon(R.drawable.ic_menu_down)) { moveFavorite(app, +1) }
+        }
+        items += Sheet.Item(getString(R.string.menu_rename), group = 1, endIcon = menuIcon(R.drawable.ic_menu_edit)) { showRename(app) }
+        items += Sheet.Item(getString(R.string.menu_info), group = 1, endIcon = menuIcon(R.drawable.ic_menu_info)) { openAppInfo(app) }
+        items += Sheet.Item(getString(R.string.menu_remove_home), group = 2, danger = true, endIcon = menuIcon(R.drawable.ic_menu_unpin)) {
+            removeFavorite(app)
+        }
+        sheet.show(app.label, items, headerIcon = headerIcon(app))
     }
 
     private fun showRename(app: AppEntry) {
@@ -1998,10 +2055,8 @@ class MainActivity : Activity() {
         private const val FOLDER_ICON_DP = 56
         private const val FOLDER_BLUR_DP = 14
         private const val BACKDROP_BLUR_DP = 40
-        private const val DRAWER_TINT_BLUR = 0x8C050507.toInt()
-        private const val DRAWER_TINT_SOLID = 0xE8070709.toInt()
-        private const val FOLDER_TINT_BLUR = 0xA6000000.toInt()
-        private const val FOLDER_TINT_SOLID = 0xF5050507.toInt()
+        private const val FOLDER_SCRIM_BLUR = 0x8C000000.toInt()
+        private const val FOLDER_SCRIM_SOLID = 0xE6000000.toInt()
         /** Largura da faixa na borda direita que começa a rolagem. */
         private const val EDGE_ZONE_DP = 36
 

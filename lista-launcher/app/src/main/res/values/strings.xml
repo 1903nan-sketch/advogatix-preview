@@ -23,7 +23,7 @@
     <string name="cancel">Cancelar</string>
     <string name="restore">Nome original</string>
 
-    <string name="settings_title">Lista</string>
+    <string name="settings_title">Opções</string>
     <string name="settings_hidden">Apps ocultos</string>
     <string name="settings_swipe_down">Deslizar para baixo</string>
     <string name="swipe_down_search">Buscar app</string>

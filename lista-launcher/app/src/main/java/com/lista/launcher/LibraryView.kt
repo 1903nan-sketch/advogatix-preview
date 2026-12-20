@@ -72,12 +72,12 @@ class LibraryView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     private fun buildGroup(group: Group, box: Int): View {
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val frame = FrameLayout(context).apply {
-            background = GlassDrawable(context, radiusDp = box * 0.22f / density, tint = 0x1CFFFFFF)
+            background = GlassDrawable(context, radiusDp = box * 0.25f / density, fill = GlassDrawable.SURFACE, highlight = 0.12f)
         }
         column.addView(frame, LinearLayout.LayoutParams(box, box))
 
-        val pad = box * 0.115f
-        val gap = box * 0.09f
+        val pad = box * 0.11f
+        val gap = box * 0.085f
         val cell = ((box - 2 * pad - gap) / 2f).toInt()
         fun place(view: View, k: Int, size: Int = cell) {
             frame.addView(
