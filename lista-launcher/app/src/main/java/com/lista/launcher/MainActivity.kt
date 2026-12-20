@@ -1,5 +1,8 @@
 package com.lista.launcher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
@@ -109,6 +112,26 @@ class MainActivity : Activity() {
     private lateinit var letterBubble: TextView
     private lateinit var adapter: AppListAdapter
     private lateinit var rowsIn: LayoutAnimationController
+    private lateinit var library: LibraryView
+    private lateinit var folder: FrameLayout
+    private lateinit var folderPanel: View
+    private lateinit var folderTitle: TextView
+    private lateinit var folderGrid: LinearLayout
+
+    /** Gaveta em caixas (estilo iPhone) ou em lista; abrir para o lado ou para cima. */
+    private var blocksStyle = true
+    private var openSideways = true
+
+    /** 0 = tela inicial, 1 = gaveta (quando a troca é para o lado, como páginas). */
+    private var sideProgress = 0f
+    private var sideAnimator: ValueAnimator? = null
+    private var sideStartX = 0f
+    private var sideStartProgress = 0f
+    private var openedSideways = false
+
+    /** Último uso de cada pacote ("Acesso aos dados de uso"), para as Sugestões. */
+    private var usageTimes: Map<String, Long> = emptyMap()
+    private var librarySignature = ""
 
     private var drawerOpen = false
     private var imeVisible = false
@@ -122,8 +145,12 @@ class MainActivity : Activity() {
     /** Toque que começou na borda direita da tela inicial e está rolando a lista. */
     private var edgeScrubbing = false
 
-    /** Arraste vertical começando em qualquer ponto da tela inicial. */
-    private enum class HomeDrag { NONE, PENDING, SCROLLING, CONSUMED }
+    /**
+     * Gesto em andamento: PENDING (tela inicial, ainda decidindo a direção), DRAWER_PENDING
+     * (gaveta aberta, esperando ver se é para o lado), SCROLLING (lista seguindo o dedo),
+     * SIDE (gaveta entrando/saindo pelo lado), CONSUMED (resto do toque ignorado).
+     */
+    private enum class HomeDrag { NONE, PENDING, DRAWER_PENDING, SCROLLING, SIDE, CONSUMED }
     private enum class OpenMode { ANIMATED, INSTANT, SEARCH }
 
     private var homeDrag = HomeDrag.NONE
@@ -174,6 +201,8 @@ class MainActivity : Activity() {
         widgetHost = AppWidgetHost(applicationContext, WIDGET_HOST_ID)
         edgeEnabled = prefs.edgeScroll
         iconStyle = prefs.iconStyle
+        blocksStyle = prefs.blocksStyle
+        openSideways = prefs.openSideways
 
         root = findViewById(R.id.root)
         homeLayer = findViewById(R.id.homeLayer)
@@ -193,11 +222,18 @@ class MainActivity : Activity() {
         webSearch = findViewById(R.id.webSearch)
         scrubber = findViewById(R.id.scrubber)
         letterBubble = findViewById(R.id.letterBubble)
+        library = findViewById(R.id.library)
+        folder = findViewById(R.id.folder)
+        folderPanel = findViewById(R.id.folderPanel)
+        folderTitle = findViewById(R.id.folderTitle)
+        folderGrid = findViewById(R.id.folderGrid)
 
         setupWindow()
         setupHome()
         restoreWidgets()
         setupDrawer()
+        setupLibrary()
+        applyDrawerStyle()
         gestures = GestureDetector(this, SwipeListener())
         ViewConfiguration.get(this).let {
             touchSlop = it.scaledTouchSlop
@@ -225,6 +261,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         // Ao abrir um app (ou apagar a tela), volta para a tela inicial limpa.
+        if (!drawerOpen) abortSideTransition()
         closeDrawer(animate = false)
         try {
             widgetHost.stopListening()
@@ -248,7 +285,12 @@ class MainActivity : Activity() {
     @Deprecated("Usado apenas no Android 12 ou anterior")
     override fun onBackPressed() {
         // Na tela inicial, "voltar" não faz nada (comportamento padrão de launcher).
-        if (drawerOpen) closeDrawer(animate = true)
+        if (drawerOpen) onDrawerBack()
+    }
+
+    /** Voltar dentro da gaveta: fecha primeiro a categoria aberta, depois a gaveta. */
+    private fun onDrawerBack() {
+        if (folder.visibility == View.VISIBLE) closeFolder(animate = true) else closeDrawer(animate = true)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -523,6 +565,7 @@ class MainActivity : Activity() {
         favoritesView.removeAllViews()
         val favs = prefs.favorites.mapNotNull { byKey[it] }
         homeEmpty.visibility = if (favs.isEmpty() && rawApps.isNotEmpty()) View.VISIBLE else View.GONE
+        homeEmpty.setText(if (openSideways) R.string.home_empty_side else R.string.home_empty)
         val inflater = LayoutInflater.from(this)
         for (app in favs) {
             val tv = inflater.inflate(R.layout.item_home_app, favoritesView, false) as TextView
@@ -568,6 +611,8 @@ class MainActivity : Activity() {
             }
         }
         clearSearch.setOnClickListener { search.setText("") }
+        // No modo Blocos, tocar na busca mostra a lista de A a Z (como no iPhone).
+        search.setOnFocusChangeListener { _, _ -> updateDrawerContent() }
         webSearch.setOnClickListener { searchWeb(search.text.toString()) }
 
         scrubber.onScrub = { index, fraction, y -> scrubTo(index, fraction, y) }
@@ -622,10 +667,32 @@ class MainActivity : Activity() {
         } else {
             webSearch.visibility = View.GONE
         }
+        updateDrawerContent()
     }
 
+    /** Blocos quando não está buscando; lista de A a Z ao buscar (ou sempre, no modo Lista). */
+    private fun updateDrawerContent() {
+        val showLibrary = blocksStyle && search.text.isEmpty() && !search.hasFocus()
+        library.visibility = if (showLibrary) View.VISIBLE else View.GONE
+        listFrame.visibility = if (showLibrary) View.GONE else View.VISIBLE
+    }
+
+    private fun applyDrawerStyle() {
+        search.hint = getString(if (blocksStyle) R.string.library_hint else R.string.search_hint)
+        updateDrawerContent()
+        updateEdge()
+        renderFavorites()
+        if (blocksStyle) {
+            renderLibrary()
+            loadIconsAsync()
+        }
+    }
+
+    /** A barra de letras na borda da tela inicial só existe no modo Lista aberto para cima. */
+    private fun edgeAvailable() = edgeEnabled && !blocksStyle && !openSideways
+
     private fun updateEdge() {
-        val show = edgeEnabled && drawerApps.size > MIN_APPS_FOR_RAIL
+        val show = edgeAvailable() && drawerApps.size > MIN_APPS_FOR_RAIL
         edgePill.visibility = if (show) View.VISIBLE else View.GONE
     }
 
@@ -641,8 +708,20 @@ class MainActivity : Activity() {
         if (drawerOpen) return
         drawerOpen = true
         setBackCallback(true)
+        onDrawerShown()
+        if (mode == OpenMode.ANIMATED && openSideways) {
+            // Como passar de página no iPhone: a gaveta entra pela direita.
+            prepareSide()
+            openedSideways = true
+            animateSide(1f) { if (drawerOpen) homeLayer.visibility = View.INVISIBLE }
+            return
+        }
+        abortSideTransition()
+        openedSideways = false
         drawer.animate().cancel()
         homeLayer.animate().cancel()
+        drawer.translationX = 0f
+        homeLayer.translationX = 0f
         drawer.visibility = View.VISIBLE
         drawer.alpha = 0f
         if (mode == OpenMode.INSTANT) {
@@ -678,7 +757,20 @@ class MainActivity : Activity() {
         if (search.text.isNotEmpty()) search.setText("")
         adapter.activeSection = null
         letterBubble.visibility = View.GONE
+        closeFolder(animate = false)
         homeLayer.visibility = View.VISIBLE
+        if (openedSideways) {
+            // Volta como página: a tela inicial entra pela esquerda.
+            openedSideways = false
+            if (animate) {
+                animateSide(0f) { if (!drawerOpen) onSideClosed() }
+            } else {
+                sideAnimator?.cancel()
+                setSideProgress(0f)
+                onSideClosed()
+            }
+            return
+        }
         drawer.animate().cancel()
         homeLayer.animate().cancel()
         if (animate) {
@@ -689,6 +781,7 @@ class MainActivity : Activity() {
                     drawer.visibility = View.INVISIBLE
                     drawer.translationY = 0f
                     resetListToTop()
+                    library.scrollTo(0, 0)
                 }
             }.start()
         } else {
@@ -698,6 +791,7 @@ class MainActivity : Activity() {
             drawer.translationY = 0f
             drawer.visibility = View.INVISIBLE
             resetListToTop()
+            library.scrollTo(0, 0)
         }
     }
 
@@ -710,7 +804,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < 33) return
         val dispatcher = onBackInvokedDispatcher
         if (enabled && backCallback == null) {
-            val cb = OnBackInvokedCallback { closeDrawer(animate = true) }
+            val cb = OnBackInvokedCallback { onDrawerBack() }
             dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
             backCallback = cb
         } else if (!enabled && backCallback != null) {
@@ -736,11 +830,16 @@ class MainActivity : Activity() {
         if (action == MotionEvent.ACTION_DOWN) {
             edgeScrubbing = !drawerOpen && inEdgeZone(ev)
             if (edgeScrubbing) openDrawer(OpenMode.INSTANT)
-            homeDrag = if (!drawerOpen) HomeDrag.PENDING else HomeDrag.NONE
+            homeDrag = when {
+                edgeScrubbing -> HomeDrag.NONE
+                !drawerOpen -> HomeDrag.PENDING
+                openSideways && folder.visibility != View.VISIBLE && !search.hasFocus() -> HomeDrag.DRAWER_PENDING
+                else -> HomeDrag.NONE
+            }
             downInBottomZone = homeDrag == HomeDrag.PENDING && inBottomZone(ev)
             downRawX = ev.rawX
             downRawY = ev.rawY
-            downListAtTop = !appList.canScrollVertically(-1)
+            downListAtTop = contentAtTop()
             downOnScrubber = scrubber.isShown && isInside(scrubber, ev)
         }
         if (edgeScrubbing) {
@@ -756,19 +855,50 @@ class MainActivity : Activity() {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.2f) {
-                        // Virou arraste vertical: tira o toque dos botões (sem clique acidental).
-                        cancelChildren(ev)
-                        when {
-                            dy < 0 && downInBottomZone -> openRecents()
-                            dy < 0 -> startHomeScroll(ev)
-                            else -> onSwipeDown()
+                        val up = dy < 0
+                        if (up && !downInBottomZone && openSideways) {
+                            // Abrindo pelo lado: arrastar para cima não faz nada (como no iPhone).
+                            homeDrag = HomeDrag.NONE
+                        } else {
+                            // Virou arraste vertical: tira o toque dos botões (sem clique acidental).
+                            cancelChildren(ev)
+                            when {
+                                up && downInBottomZone -> openRecents()
+                                up -> startHomeScroll(ev)
+                                else -> onSwipeDown()
+                            }
+                            return true
                         }
-                        return true
+                    } else if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.2f) {
+                        if (dx < 0 && openSideways) {
+                            cancelChildren(ev)
+                            startSideDrag(ev, opening = true)
+                            return true
+                        }
+                        homeDrag = HomeDrag.NONE
                     }
-                    if (abs(dx) > touchSlop * 2 && abs(dx) > abs(dy)) homeDrag = HomeDrag.NONE
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     homeDrag = HomeDrag.NONE
                 }
+            }
+            HomeDrag.DRAWER_PENDING -> {
+                if (action == MotionEvent.ACTION_MOVE) {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (dx > touchSlop && dx > abs(dy) * 1.2f) {
+                        // Deslizar para a direita na gaveta: volta para a tela inicial.
+                        cancelChildren(ev)
+                        startSideDrag(ev, opening = false)
+                        return true
+                    }
+                    if (abs(dy) > touchSlop || -dx > touchSlop) homeDrag = HomeDrag.NONE
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    homeDrag = HomeDrag.NONE
+                }
+            }
+            HomeDrag.SIDE -> {
+                handleSideDrag(ev)
+                return true
             }
             HomeDrag.SCROLLING -> {
                 handleHomeScroll(ev)
@@ -788,6 +918,130 @@ class MainActivity : Activity() {
             return true
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    private fun contentAtTop() =
+        if (library.visibility == View.VISIBLE) !library.canScrollVertically(-1) else !appList.canScrollVertically(-1)
+
+    // ------------------------------------------------------------------ troca para o lado (páginas)
+
+    private fun setSideProgress(p: Float) {
+        sideProgress = p
+        val w = (if (root.width > 0) root.width else resources.displayMetrics.widthPixels).toFloat()
+        homeLayer.translationX = -p * w
+        drawer.translationX = (1f - p) * w
+    }
+
+    /** Deixa tela inicial e gaveta lado a lado, prontas para deslizar. */
+    private fun prepareSide() {
+        sideAnimator?.cancel()
+        drawer.animate().cancel()
+        homeLayer.animate().cancel()
+        appList.layoutAnimation = null
+        drawer.alpha = 1f
+        drawer.translationY = 0f
+        homeLayer.alpha = 1f
+        homeLayer.translationY = 0f
+        setSideProgress(sideProgress)
+        drawer.visibility = View.VISIBLE
+        homeLayer.visibility = View.VISIBLE
+    }
+
+    private fun animateSide(to: Float, end: () -> Unit) {
+        sideAnimator?.cancel()
+        val distance = abs(to - sideProgress)
+        sideAnimator = ValueAnimator.ofFloat(sideProgress, to).apply {
+            duration = (distance * 420).toLong().coerceIn(150L, 420L)
+            interpolator = DecelerateInterpolator(1.8f)
+            addUpdateListener { setSideProgress(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                private var canceled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    canceled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!canceled) end()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun onSideClosed() {
+        drawer.visibility = View.INVISIBLE
+        drawer.translationX = 0f
+        homeLayer.translationX = 0f
+        sideProgress = 0f
+        resetListToTop()
+        library.scrollTo(0, 0)
+    }
+
+    /** Se uma troca para o lado ficou pela metade (ex.: tela apagou), volta para a tela inicial. */
+    private fun abortSideTransition() {
+        val moving = sideAnimator?.isRunning == true || homeDrag == HomeDrag.SIDE
+        sideAnimator?.cancel()
+        if (moving && !drawerOpen) {
+            setSideProgress(0f)
+            onSideClosed()
+        }
+        if (homeDrag == HomeDrag.SIDE) homeDrag = HomeDrag.NONE
+    }
+
+    private fun startSideDrag(ev: MotionEvent, opening: Boolean) {
+        homeDrag = HomeDrag.SIDE
+        if (opening) {
+            onDrawerShown()
+        } else if (!openedSideways) {
+            // Gaveta aberta de outro jeito (ex.: busca): passa a se comportar como página.
+            sideProgress = 1f
+        }
+        hideKeyboard()
+        prepareSide()
+        sideStartX = ev.rawX
+        sideStartProgress = sideProgress
+        velocity?.recycle()
+        velocity = VelocityTracker.obtain().also { it.addMovement(ev) }
+    }
+
+    private fun handleSideDrag(ev: MotionEvent) {
+        val tracker = velocity
+        tracker?.addMovement(ev)
+        val w = (if (root.width > 0) root.width else resources.displayMetrics.widthPixels).toFloat()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_MOVE ->
+                setSideProgress((sideStartProgress - (ev.rawX - sideStartX) / w).coerceIn(0f, 1f))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                var vx = 0f
+                if (tracker != null) {
+                    tracker.computeCurrentVelocity(1000, maxFling.toFloat())
+                    vx = tracker.xVelocity
+                }
+                velocity?.recycle()
+                velocity = null
+                homeDrag = HomeDrag.NONE
+                // Um "peteleco" decide pela direção; devagar, decide por ter passado da metade.
+                val flick = dp(SIDE_FLICK_DP_PER_S).toFloat()
+                val open = when {
+                    vx < -flick -> true
+                    vx > flick -> false
+                    else -> sideProgress > 0.5f
+                }
+                if (open) {
+                    if (!drawerOpen) {
+                        drawerOpen = true
+                        setBackCallback(true)
+                    }
+                    openedSideways = true
+                    animateSide(1f) { if (drawerOpen) homeLayer.visibility = View.INVISIBLE }
+                } else if (drawerOpen) {
+                    openedSideways = true
+                    closeDrawer(animate = true)
+                } else {
+                    animateSide(0f) { if (!drawerOpen) onSideClosed() }
+                }
+            }
+        }
     }
 
     private fun cancelChildren(ev: MotionEvent) {
@@ -816,7 +1070,7 @@ class MainActivity : Activity() {
                 lastRawY = ev.rawY
                 val px = scrollRemainder.toInt()
                 if (px != 0) {
-                    appList.scrollListBy(px)
+                    if (library.visibility == View.VISIBLE) library.scrollBy(0, px) else appList.scrollListBy(px)
                     scrollRemainder -= px
                 }
             }
@@ -825,7 +1079,9 @@ class MainActivity : Activity() {
                     // Ao soltar, continua deslizando com o embalo do dedo.
                     tracker.computeCurrentVelocity(1000, maxFling.toFloat())
                     val vy = tracker.yVelocity
-                    if (abs(vy) > minFling) appList.fling(-vy.roundToInt())
+                    if (abs(vy) > minFling) {
+                        if (library.visibility == View.VISIBLE) library.fling(-vy.roundToInt()) else appList.fling(-vy.roundToInt())
+                    }
                 }
                 velocity?.recycle()
                 velocity = null
@@ -884,18 +1140,8 @@ class MainActivity : Activity() {
             if (time > (lastUse[app.packageName] ?: 0L)) lastUse[app.packageName] = time
             viaLauncher.putIfAbsent(app.packageName, app)
         }
-        val usm = if (full) getSystemService(UsageStatsManager::class.java) else null
-        if (usm != null) {
-            val end = System.currentTimeMillis()
-            val events = usm.queryEvents(end - RECENTS_WINDOW_MS, end)
-            val e = UsageEvents.Event()
-            while (events != null && events.hasNextEvent()) {
-                events.getNextEvent(e)
-                @Suppress("DEPRECATION")
-                if (e.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && e.timeStamp > (lastUse[e.packageName] ?: 0L)) {
-                    lastUse[e.packageName] = e.timeStamp
-                }
-            }
+        if (full) {
+            for ((pkg, time) in queryUsage()) if (time > (lastUse[pkg] ?: 0L)) lastUse[pkg] = time
         }
         val homes = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             .map { it.activityInfo.packageName }.toSet()
@@ -907,6 +1153,23 @@ class MainActivity : Activity() {
                 app?.let { it to time }
             }
             .take(MAX_RECENTS)
+    }
+
+    /** Último uso de cada pacote nos últimos dias (precisa de "Acesso aos dados de uso"). */
+    private fun queryUsage(): Map<String, Long> {
+        val usm = getSystemService(UsageStatsManager::class.java) ?: return emptyMap()
+        val last = HashMap<String, Long>()
+        val end = System.currentTimeMillis()
+        val events = usm.queryEvents(end - RECENTS_WINDOW_MS, end) ?: return emptyMap()
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            @Suppress("DEPRECATION")
+            if (e.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && e.timeStamp > (last[e.packageName] ?: 0L)) {
+                last[e.packageName] = e.timeStamp
+            }
+        }
+        return last
     }
 
     private fun hasUsageAccess(): Boolean = try {
@@ -969,7 +1232,7 @@ class MainActivity : Activity() {
     }
 
     private fun inEdgeZone(ev: MotionEvent): Boolean {
-        if (!edgeEnabled || scrubber.visibility != View.VISIBLE || scrubber.letters.isEmpty()) return false
+        if (!edgeAvailable() || scrubber.visibility != View.VISIBLE || scrubber.letters.isEmpty()) return false
         val rootLoc = IntArray(2)
         root.getLocationOnScreen(rootLoc)
         if (ev.rawX < rootLoc[0] + root.width - dp(EDGE_ZONE_DP)) return false
@@ -998,7 +1261,7 @@ class MainActivity : Activity() {
             val dx = e2.x - start.x
             if (abs(dy) < dp(56) || abs(dy) < abs(dx) * 1.3f || abs(velocityY) < minVelocity) return false
 
-            if (drawerOpen && dy > 0 && downListAtTop && !downOnScrubber) {
+            if (drawerOpen && dy > 0 && downListAtTop && !downOnScrubber && folder.visibility != View.VISIBLE) {
                 if (imeVisible) hideKeyboard() else closeDrawer(animate = true)
                 return true
             }
@@ -1053,7 +1316,8 @@ class MainActivity : Activity() {
 
     /** Desenha em segundo plano os ícones que ainda não estão no cache. */
     private fun loadIconsAsync() {
-        if (iconStyle == IconCache.Style.NONE) return
+        // As caixas da Biblioteca sempre usam ícones, mesmo com "Sem ícones" na lista.
+        if (iconStyle == IconCache.Style.NONE && !blocksStyle) return
         val missing = icons.missing(rawApps)
         if (missing.isEmpty()) return
         executor.execute {
@@ -1064,6 +1328,7 @@ class MainActivity : Activity() {
                     icons.putAll(rendered)
                     adapter.notifyDataSetChanged()
                     renderFavorites()
+                    if (blocksStyle) library.refresh()
                 }
             }
         }
@@ -1095,6 +1360,7 @@ class MainActivity : Activity() {
         renderFavorites()
         applyFilter()
         updateEdge()
+        if (blocksStyle) renderLibrary()
     }
 
     private fun resolveKey(key: String): AppEntry? {
@@ -1128,6 +1394,144 @@ class MainActivity : Activity() {
         return packages.filterNotNull().filter { it != "android" }.distinct()
             .mapNotNull { pkg -> allApps.firstOrNull { it.packageName == pkg && it.raw.isMainProfile }?.key }
             .take(MAX_FAVORITES)
+    }
+
+    // ------------------------------------------------------------------ Biblioteca de Apps (blocos)
+
+    private fun setupLibrary() {
+        library.iconFor = { app, size -> icons.drawable(app.key, size, libraryIconStyle()) }
+        library.onLaunch = { app, view -> launch(app, view) }
+        library.onAppLongPress = { app -> showAppMenu(app) }
+        library.onOpenFolder = { group -> openFolder(group) }
+        folder.setOnClickListener { closeFolder(animate = true) }
+    }
+
+    private fun libraryIconStyle() = if (iconStyle == IconCache.Style.NONE) IconCache.Style.COLOR else iconStyle
+
+    /** Ao mostrar a gaveta: atualiza as Sugestões (ordem de uso). */
+    private fun onDrawerShown() {
+        if (!blocksStyle) return
+        renderLibrary()
+        if (hasUsageAccess()) {
+            executor.execute {
+                val usage = try {
+                    queryUsage()
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+                mainHandler.post {
+                    if (!isDestroyed) {
+                        usageTimes = usage
+                        renderLibrary()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderLibrary() {
+        val groups = libraryGroups()
+        val signature = groups.joinToString("|") { g -> g.title + ":" + g.apps.joinToString(",") { it.key } }
+        if (signature == librarySignature) return
+        librarySignature = signature
+        library.setGroups(groups)
+    }
+
+    /**
+     * Caixas como no iPhone: Sugestões (mais usados), Adicionados recentemente e as categorias,
+     * ordenadas pelo uso mais recente; "Outros" sempre por último.
+     */
+    private fun libraryGroups(): List<LibraryView.Group> {
+        val apps = drawerApps
+        if (apps.isEmpty()) return emptyList()
+        val usedByKey = HashMap<String, Long>()
+        for ((key, time) in prefs.launchHistory()) {
+            val app = resolveKey(key) ?: continue
+            if (time > (usedByKey[app.key] ?: 0L)) usedByKey[app.key] = time
+        }
+        fun used(app: AppEntry) = max(usedByKey[app.key] ?: 0L, usageTimes[app.packageName] ?: 0L)
+
+        val groups = ArrayList<LibraryView.Group>()
+        val suggestions = apps.filter { used(it) > 0 }.sortedByDescending { used(it) }.take(4)
+        if (suggestions.isNotEmpty()) groups += LibraryView.Group(getString(R.string.cat_suggestions), suggestions)
+
+        val since = System.currentTimeMillis() - RECENTLY_ADDED_MS
+        val added = apps.filter { !it.raw.isSystem && it.raw.installTime > since }.sortedByDescending { it.raw.installTime }
+        if (added.isNotEmpty()) groups += LibraryView.Group(getString(R.string.cat_recent), added)
+
+        apps.groupBy { it.category }.entries
+            .sortedWith(
+                compareBy<Map.Entry<Category, List<AppEntry>>> { if (it.key == Category.OTHER) 1 else 0 }
+                    .thenByDescending { e -> e.value.maxOf { used(it) } }
+                    .thenBy { it.key.ordinal },
+            )
+            .forEach { (category, list) ->
+                // Mais usados primeiro; empate fica em ordem alfabética (a lista já vem assim).
+                groups += LibraryView.Group(getString(category.labelRes), list.sortedByDescending { used(it) })
+            }
+        return groups
+    }
+
+    /** Abre uma categoria: todos os apps dela, em grade, como uma pasta do iPhone. */
+    private fun openFolder(group: LibraryView.Group) {
+        folderTitle.text = group.title
+        folderGrid.removeAllViews()
+        val iconPx = dp(FOLDER_ICON_DP)
+        var row: LinearLayout? = null
+        group.apps.forEachIndexed { i, app ->
+            if (i % FOLDER_COLUMNS == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    weightSum = FOLDER_COLUMNS.toFloat()
+                }
+                folderGrid.addView(row)
+            }
+            val icon = ImageView(this).apply {
+                setImageDrawable(icons.drawable(app.key, iconPx, libraryIconStyle()))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            val label = TextView(this).apply {
+                text = app.label
+                textSize = 11.5f
+                setTextColor(getColor(R.color.text_primary))
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                setPadding(dp(4), dp(6), dp(4), dp(10))
+                addView(icon, LinearLayout.LayoutParams(iconPx, iconPx))
+                addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6)
+                })
+                contentDescription = app.label
+                setOnClickListener { launch(app, icon) }
+                setOnLongClickListener { showAppMenu(app); true }
+            }
+            row?.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        folder.animate().cancel()
+        folderPanel.animate().cancel()
+        folder.alpha = 0f
+        folderPanel.scaleX = 0.9f
+        folderPanel.scaleY = 0.9f
+        folder.visibility = View.VISIBLE
+        folder.animate().alpha(1f).setDuration(180).start()
+        folderPanel.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(DecelerateInterpolator(2f)).start()
+    }
+
+    private fun closeFolder(animate: Boolean) {
+        if (folder.visibility != View.VISIBLE) return
+        folder.animate().cancel()
+        folderPanel.animate().cancel()
+        if (animate) {
+            folderPanel.animate().scaleX(0.92f).scaleY(0.92f).setDuration(160).start()
+            folder.animate().alpha(0f).setDuration(160).withEndAction { folder.visibility = View.GONE }.start()
+        } else {
+            folder.visibility = View.GONE
+        }
     }
 
     // ------------------------------------------------------------------ ações
@@ -1310,6 +1714,10 @@ class MainActivity : Activity() {
         },
     )
 
+    private fun drawerStyleLabel() = getString(if (blocksStyle) R.string.style_blocks else R.string.style_list)
+
+    private fun openLabel() = getString(if (openSideways) R.string.open_side else R.string.open_up)
+
     private fun swipeDownLabel() =
         getString(if (prefs.swipeDownSearch) R.string.swipe_down_search else R.string.swipe_down_notifications)
 
@@ -1321,11 +1729,26 @@ class MainActivity : Activity() {
             getString(R.string.settings_recents),
             detail = getString(if (hasUsageAccess()) R.string.recents_full else R.string.recents_basic),
         ) { openUsageAccessSettings() }
-        items += Sheet.Item(getString(R.string.settings_edge), detail = yesNo(edgeEnabled), keepOpen = true) { detail ->
-            edgeEnabled = !edgeEnabled
-            prefs.edgeScroll = edgeEnabled
-            detail.text = yesNo(edgeEnabled)
+        items += Sheet.Item(getString(R.string.settings_drawer_style), detail = drawerStyleLabel(), keepOpen = true) { detail ->
+            blocksStyle = !blocksStyle
+            prefs.blocksStyle = blocksStyle
+            detail.text = drawerStyleLabel()
+            applyDrawerStyle()
+        }
+        items += Sheet.Item(getString(R.string.settings_open), detail = openLabel(), keepOpen = true) { detail ->
+            openSideways = !openSideways
+            prefs.openSideways = openSideways
+            detail.text = openLabel()
             updateEdge()
+            renderFavorites()
+        }
+        if (!blocksStyle && !openSideways) {
+            items += Sheet.Item(getString(R.string.settings_edge), detail = yesNo(edgeEnabled), keepOpen = true) { detail ->
+                edgeEnabled = !edgeEnabled
+                prefs.edgeScroll = edgeEnabled
+                detail.text = yesNo(edgeEnabled)
+                updateEdge()
+            }
         }
         items += Sheet.Item(getString(R.string.settings_swipe_down), detail = swipeDownLabel(), keepOpen = true) { detail ->
             prefs.swipeDownSearch = !prefs.swipeDownSearch
@@ -1427,6 +1850,10 @@ class MainActivity : Activity() {
         private const val WIDGET_STEP_DP = 24
         private const val GOOGLE_SEARCH_PACKAGE = "com.google.android.googlequicksearchbox"
         private const val MIN_APPS_FOR_RAIL = 12
+        private const val SIDE_FLICK_DP_PER_S = 350
+        private const val RECENTLY_ADDED_MS = 14L * 24 * 60 * 60 * 1000
+        private const val FOLDER_COLUMNS = 4
+        private const val FOLDER_ICON_DP = 56
         /** Largura da faixa na borda direita que começa a rolagem. */
         private const val EDGE_ZONE_DP = 36
 

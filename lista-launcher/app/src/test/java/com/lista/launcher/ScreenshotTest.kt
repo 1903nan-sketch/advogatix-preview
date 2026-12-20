@@ -53,18 +53,26 @@ class ScreenshotTest {
 
     private fun key(name: String) = "pkg.${name.hashCode().toUInt()}/.Main#0"
 
+    private val recentlyInstalled = setOf("Duolingo", "Shopee", "Picpay", "Kindle")
+
     private fun fakeApps() = names.map { n ->
         val pkg = if (n == "WhatsApp") "com.whatsapp" else "pkg.${n.hashCode().toUInt()}"
-        RawApp(key(n), ComponentName(pkg, ".Main"), Process.myUserHandle(), n, isMainProfile = true, isSystem = false)
+        val installed = if (n in recentlyInstalled) System.currentTimeMillis() - 2L * 24 * 3600 * 1000 else 0L
+        RawApp(
+            key(n), ComponentName(pkg, ".Main"), Process.myUserHandle(), n,
+            isMainProfile = true, isSystem = false, installTime = installed,
+        )
     }
 
     private fun idle(ms: Long = 600) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
-    private fun start(favorites: List<String>): Activity {
+    private fun start(favorites: List<String>, blocks: Boolean = false, sideways: Boolean = false): Activity {
         val ctx = RuntimeEnvironment.getApplication()
         ctx.getSharedPreferences("lista", Context.MODE_PRIVATE).edit()
             .putString("favorites", favorites.joinToString("\n") { key(it) })
             .putBoolean("initialized", true)
+            .putBoolean("drawer_blocks", blocks)
+            .putBoolean("open_sideways", sideways)
             .commit()
         MainActivity.testApps = fakeApps()
         MainActivity.testIcons = { raw -> FakeIcon(raw.label) }
@@ -350,5 +358,69 @@ class ScreenshotTest {
         idle()
         assertEquals(0, widgets.childCount)
         assertEquals("", RuntimeEnvironment.getApplication().getSharedPreferences("lista", Context.MODE_PRIVATE).getString("widgets", ""))
+    }
+
+    @Test fun biblioteca() {
+        val now = System.currentTimeMillis()
+        RuntimeEnvironment.getApplication().getSharedPreferences("lista", Context.MODE_PRIVATE).edit()
+            .putString(
+                "launch_history",
+                listOf("WhatsApp" to 1L, "Spotify" to 14L, "Nubank" to 190L, "Chrome" to 400L, "Instagram" to 900L)
+                    .joinToString("\n") { "${key(it.first)}|${now - it.second * 60_000}" },
+            ).commit()
+        val a = start(listOf("Telefone", "WhatsApp", "Câmera", "Chrome"), blocks = true, sideways = true)
+        val decor = a.window.decorView
+        val w = decor.width.toFloat()
+        val h = decor.height.toFloat()
+        val drawer = a.findViewById<View>(R.id.drawer)
+        val library = a.findViewById<LibraryView>(R.id.library)
+
+        // Deslizar para a esquerda: a gaveta entra pela direita seguindo o dedo.
+        var t = SystemClock.uptimeMillis()
+        touch(a, MotionEvent.ACTION_DOWN, w * 0.85f, h * 0.5f, t)
+        for (i in 1..8) {
+            idle(16)
+            touch(a, MotionEvent.ACTION_MOVE, w * (0.85f - 0.05f * i), h * 0.5f, t)
+        }
+        idle(16)
+        assertEquals(View.VISIBLE, drawer.visibility)
+        assertTrue("a gaveta deveria estar no meio do caminho", drawer.translationX > 0f && drawer.translationX < w)
+        capture(a, "14-deslizando-para-o-lado.png")
+        touch(a, MotionEvent.ACTION_UP, w * 0.45f, h * 0.5f, t)
+        idle(800)
+        assertEquals(0f, drawer.translationX, 0.5f)
+        assertEquals(View.VISIBLE, library.visibility)
+        capture(a, "15-biblioteca.png")
+
+        // Bloquinho de 4 ícones: abre a categoria inteira.
+        val cluster = library.findViewWithTag<View>("cluster:Social")
+        assertTrue("Social deveria ter mais de 4 apps", cluster != null)
+        cluster.performClick()
+        idle(400)
+        assertEquals(View.VISIBLE, a.findViewById<View>(R.id.folder).visibility)
+        capture(a, "16-categoria.png")
+        call(a, "onDrawerBack")
+        idle(400)
+        assertEquals(View.GONE, a.findViewById<View>(R.id.folder).visibility)
+
+        // Tocar na busca mostra a lista de A a Z.
+        a.findViewById<EditText>(R.id.search).requestFocus()
+        idle()
+        assertEquals(View.GONE, library.visibility)
+        a.findViewById<EditText>(R.id.search).clearFocus()
+        idle()
+        assertEquals(View.VISIBLE, library.visibility)
+
+        // Deslizar para a direita: volta para a tela inicial.
+        t = SystemClock.uptimeMillis()
+        touch(a, MotionEvent.ACTION_DOWN, w * 0.2f, h * 0.6f, t)
+        for (i in 1..8) {
+            idle(16)
+            touch(a, MotionEvent.ACTION_MOVE, w * (0.2f + 0.08f * i), h * 0.6f, t)
+        }
+        touch(a, MotionEvent.ACTION_UP, w * 0.84f, h * 0.6f, t)
+        idle(800)
+        assertEquals(View.INVISIBLE, drawer.visibility)
+        assertEquals(0f, a.findViewById<View>(R.id.homeLayer).translationX, 0.5f)
     }
 }

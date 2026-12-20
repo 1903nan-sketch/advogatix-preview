@@ -191,10 +191,21 @@
         </LinearLayout>
 
         <FrameLayout
-            android:id="@+id/listFrame"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
+
+        <!-- Biblioteca de Apps em caixas (modo "Blocos"). -->
+        <com.lista.launcher.LibraryView
+            android:id="@+id/library"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/listFrame"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
 
             <ListView
                 android:id="@+id/appList"
@@ -247,5 +258,56 @@
                 android:textSize="30sp"
                 android:visibility="gone" />
         </FrameLayout>
+        </FrameLayout>
     </LinearLayout>
+
+    <!-- Categoria aberta da Biblioteca de Apps (todos os apps da caixa). -->
+    <FrameLayout
+        android:id="@+id/folder"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F5050507"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/folderPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginStart="24dp"
+            android:layout_marginEnd="24dp"
+            android:clickable="true"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/folderTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/manrope_medium"
+                android:gravity="center"
+                android:paddingBottom="20dp"
+                android:textColor="@color/text_primary"
+                android:textSize="26sp" />
+
+            <com.lista.launcher.MaxHeightScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/folder_bg"
+                android:overScrollMode="ifContentScrolls"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/folderGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="8dp"
+                    android:paddingTop="20dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="12dp" />
+            </com.lista.launcher.MaxHeightScrollView>
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

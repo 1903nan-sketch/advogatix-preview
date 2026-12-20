@@ -22,6 +22,10 @@ class RawApp(
     val isSystem: Boolean,
     /** Usado só para desenhar o ícone (nulo nos testes). */
     val info: LauncherActivityInfo? = null,
+    /** Categoria declarada pelo app ao Android (ApplicationInfo.CATEGORY_*), -1 se nenhuma. */
+    val category: Int = -1,
+    /** Quando o app foi instalado (para "Adicionados recentemente"); 0 se desconhecido. */
+    val installTime: Long = 0L,
 ) {
     val packageName: String get() = component.packageName
 }
@@ -30,6 +34,9 @@ class RawApp(
 class AppEntry(val raw: RawApp, val label: String) {
     val key get() = raw.key
     val packageName get() = raw.packageName
+
+    /** Caixa da Biblioteca de Apps em que o app aparece. */
+    val category: Category by lazy { Categorizer.of(raw) }
 
     val norm: String = AppSearch.normalize(label)
     val normOriginal: String = AppSearch.normalize(raw.label)
@@ -50,6 +57,14 @@ class AppRepository(private val context: Context) {
     fun loadRaw(): List<RawApp> {
         val me = Process.myUserHandle()
         val out = ArrayList<RawApp>()
+        val installTimes = HashMap<String, Long>()
+        fun installTime(pkg: String) = installTimes.getOrPut(pkg) {
+            try {
+                context.packageManager.getPackageInfo(pkg, 0).firstInstallTime
+            } catch (_: Exception) {
+                0L
+            }
+        }
         for (user in userManager.userProfiles) {
             val serial = userManager.getSerialNumberForUser(user)
             val isMain = user == me
@@ -67,6 +82,8 @@ class AppRepository(private val context: Context) {
                     isMainProfile = isMain,
                     isSystem = flags and ApplicationInfo.FLAG_SYSTEM != 0,
                     info = info,
+                    category = info.applicationInfo.category,
+                    installTime = installTime(cn.packageName),
                 )
             }
         }

@@ -3,11 +3,11 @@
 Tela inicial em forma de lista: o relógio, a data e os apps que você escolher, com ícones pequenos
 (coloridos, discretos em preto e branco ou sem ícones, nas opções).
 
-**APK pronto:** [`apk/Lista-Launcher-1.6.apk`](apk/Lista-Launcher-1.6.apk) (~140 KB, Android 8.0 ou mais novo)
+**APK pronto:** [`apk/Lista-Launcher-1.7.apk`](apk/Lista-Launcher-1.7.apk) (~140 KB, Android 8.0 ou mais novo)
 
-| Tela inicial | Arrastando na tela | Arrastando na borda | Menu do app |
+| Tela inicial | Biblioteca (Blocos) | Categoria aberta | Lista |
 |---|---|---|---|
-| ![](screenshots/home.png) | ![](screenshots/arrastando.png) | ![](screenshots/borda.png) | ![](screenshots/menu.png) |
+| ![](screenshots/home.png) | ![](screenshots/biblioteca.png) | ![](screenshots/categoria.png) | ![](screenshots/arrastando.png) |
 
 ## Como instalar
 
@@ -15,6 +15,18 @@ Tela inicial em forma de lista: o relógio, a data e os apps que você escolher,
 2. Se pedir, permita "instalar apps desconhecidos" para o navegador ou gerenciador de arquivos.
 3. Abra o **Lista** e toque no aviso "Toque para usar o Lista como tela inicial"
    (ou vá em Configurações → Apps → Apps padrão → App de tela inicial).
+
+## Gaveta de apps: Blocos ou Lista
+
+- **Blocos** (padrão): Biblioteca de Apps no estilo do iPhone, com caixas por categoria
+  (Sugestões, Adicionados recentemente, Social, Entretenimento, Produtividade e Finanças, Utilitários…).
+  Cada caixa mostra 3 ícones; o bloquinho de 4 ícones pequenos abre a categoria inteira.
+  Tocar na busca mostra todos os apps de A a Z.
+- **Lista**: todos os apps em ordem alfabética, com a barra de letras.
+- **Abrir a gaveta**: para o lado (padrão, como as páginas do iPhone) ou para cima.
+
+Troque em: segurar a tela inicial → Gaveta de apps / Abrir a gaveta. Algumas linhas da tabela
+abaixo valem só para o modo "para cima".
 
 ## Como usar
 

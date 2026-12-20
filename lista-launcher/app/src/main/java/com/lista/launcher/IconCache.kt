@@ -11,7 +11,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 
 /**
- * Ícones pequenos dos apps. São desenhados uma vez em segundo plano (em bitmaps de 32dp)
+ * Ícones pequenos dos apps. São desenhados uma vez em segundo plano (em bitmaps de 56dp, nítidos também nas caixas da Biblioteca)
  * e guardados em memória; o acesso ao cache é sempre na thread principal.
  */
 class IconCache(private val context: Context) {
@@ -68,6 +68,6 @@ class IconCache(private val context: Context) {
     }
 
     private companion object {
-        const val RENDER_DP = 32
+        const val RENDER_DP = 56
     }
 }

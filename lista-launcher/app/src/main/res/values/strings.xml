@@ -5,6 +5,7 @@
     <string name="search_hint">Buscar apps</string>
     <string name="search_web">Buscar “%1$s” na web</string>
     <string name="clear_search">Limpar busca</string>
+    <string name="home_empty_side">Deslize para o lado para ver todos os apps, ou para baixo para buscar. Deslize a partir de baixo para ver os apps recentes.\n\nToque e segure um app para fixá-lo aqui.\n\nToque e segure a tela para ver as opções.</string>
     <string name="home_empty">Arraste para cima para ver todos os apps, ou para baixo para buscar. Deslize a partir de baixo para ver os apps recentes.\n\nToque e segure um app da lista para fixá-lo aqui.\n\nToque e segure a tela para ver as opções.</string>
     <string name="set_default_banner">Usar o Lista como tela inicial</string>
 
@@ -27,6 +28,27 @@
     <string name="settings_swipe_down">Deslizar para baixo</string>
     <string name="swipe_down_search">Buscar app</string>
     <string name="swipe_down_notifications">Notificações</string>
+    <string name="settings_drawer_style">Gaveta de apps</string>
+    <string name="style_blocks">Blocos</string>
+    <string name="style_list">Lista</string>
+    <string name="settings_open">Abrir a gaveta</string>
+    <string name="open_side">Para o lado</string>
+    <string name="open_up">Para cima</string>
+    <string name="library_hint">Biblioteca de Apps</string>
+    <string name="cat_suggestions">Sugestões</string>
+    <string name="cat_recent">Adicionados recentemente</string>
+    <string name="cat_social">Social</string>
+    <string name="cat_entertainment">Entretenimento</string>
+    <string name="cat_creativity">Criatividade</string>
+    <string name="cat_productivity">Produtividade e Finanças</string>
+    <string name="cat_shopping">Compras e Comida</string>
+    <string name="cat_travel">Viagens</string>
+    <string name="cat_info">Informação e Leitura</string>
+    <string name="cat_health">Saúde e Fitness</string>
+    <string name="cat_education">Educação</string>
+    <string name="cat_games">Jogos</string>
+    <string name="cat_utilities">Utilitários</string>
+    <string name="cat_other">Outros</string>
     <string name="settings_icons">Ícones</string>
     <string name="icons_color">Coloridos</string>
     <string name="icons_mono">Discretos</string>

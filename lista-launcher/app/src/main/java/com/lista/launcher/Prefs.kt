@@ -41,6 +41,16 @@ class Prefs(context: Context) {
         }
         set(value) = sp.edit().putString(KEY_WIDGETS, value.joinToString("\n") { "${it.first}:${it.second}" }).apply()
 
+    /** Gaveta em caixas por categoria, estilo iPhone (true) ou em lista (false). */
+    var blocksStyle: Boolean
+        get() = sp.getBoolean(KEY_BLOCKS, true)
+        set(value) = sp.edit().putBoolean(KEY_BLOCKS, value).apply()
+
+    /** Abrir a gaveta deslizando para o lado (true) ou arrastando para cima (false). */
+    var openSideways: Boolean
+        get() = sp.getBoolean(KEY_OPEN_SIDEWAYS, true)
+        set(value) = sp.edit().putBoolean(KEY_OPEN_SIDEWAYS, value).apply()
+
     var initialized: Boolean
         get() = sp.getBoolean(KEY_INITIALIZED, false)
         set(value) = sp.edit().putBoolean(KEY_INITIALIZED, value).apply()
@@ -76,6 +86,8 @@ class Prefs(context: Context) {
         const val KEY_HISTORY = "launch_history"
         const val KEY_ICON_STYLE = "icon_style"
         const val KEY_WIDGETS = "widgets"
+        const val KEY_BLOCKS = "drawer_blocks"
+        const val KEY_OPEN_SIDEWAYS = "open_sideways"
         const val MAX_HISTORY = 20
     }
 }
