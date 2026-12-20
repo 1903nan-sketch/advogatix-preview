@@ -47,7 +47,11 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.AnimationUtils
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.view.HapticFeedbackConstants
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.animation.LayoutAnimationController
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -128,6 +132,14 @@ class MainActivity : Activity() {
     private var sideStartX = 0f
     private var sideStartProgress = 0f
     private var openedSideways = false
+
+    // Liquid Glass: desfoque do papel de parede atrás da gaveta (Android 12+).
+    private lateinit var homeSearch: View
+    private var blurSupported = false
+    private var backdropRadius = -1
+    private var backdropLevel = 0f
+    private var folderBlur: ValueAnimator? = null
+    private var blurListener: Any? = null
 
     /** Último uso de cada pacote ("Acesso aos dados de uso"), para as Sugestões. */
     private var usageTimes: Map<String, Long> = emptyMap()
@@ -227,12 +239,14 @@ class MainActivity : Activity() {
         folderPanel = findViewById(R.id.folderPanel)
         folderTitle = findViewById(R.id.folderTitle)
         folderGrid = findViewById(R.id.folderGrid)
+        homeSearch = findViewById(R.id.homeSearch)
 
         setupWindow()
         setupHome()
         restoreWidgets()
         setupDrawer()
         setupLibrary()
+        setupGlass()
         applyDrawerStyle()
         gestures = GestureDetector(this, SwipeListener())
         ViewConfiguration.get(this).let {
@@ -276,6 +290,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            @Suppress("UNCHECKED_CAST")
+            (blurListener as? java.util.function.Consumer<Boolean>)?.let {
+                windowManager.removeCrossWindowBlurEnabledListener(it)
+            }
+        }
         launcherApps.unregisterCallback(launcherCallback)
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
@@ -558,6 +578,10 @@ class MainActivity : Activity() {
             safeStart(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
         }
         defaultBanner.setOnClickListener { requestDefaultHome() }
+        homeSearch.setOnClickListener { openDrawer(OpenMode.SEARCH) }
+        Glass.liquidPress(homeSearch)
+        Glass.liquidPress(defaultBanner, pressedScale = 0.95f)
+        homeSearch.visibility = if (prefs.homeSearchPill) View.VISIBLE else View.INVISIBLE
         home.setOnLongClickListener { showSettings(); true }
     }
 
@@ -573,6 +597,7 @@ class MainActivity : Activity() {
             tv.setCompoundDrawablesRelative(icons.drawable(app.key, dp(HOME_ICON_DP), iconStyle), null, null, null)
             tv.setOnClickListener { launch(app, it) }
             tv.setOnLongClickListener { showFavoriteMenu(app); true }
+            Glass.liquidPress(tv, pressedScale = 0.96f)
             favoritesView.addView(tv)
         }
     }
@@ -583,6 +608,8 @@ class MainActivity : Activity() {
         val listIconPx = dp(LIST_ICON_DP)
         adapter = AppListAdapter(LayoutInflater.from(this)) { app -> icons.drawable(app.key, listIconPx, iconStyle) }
         appList.adapter = adapter
+        // O desfoque do papel de parede acompanha a gaveta aparecendo/sumindo.
+        drawer.animate().setUpdateListener { if (!openedSideways) applyBackdrop(drawer.alpha) }
         rowsIn = LayoutAnimationController(AnimationUtils.loadAnimation(this, R.anim.row_in), 0.06f)
         appList.setOnItemClickListener { _, view, pos, _ -> launch(adapter.getItem(pos), view) }
         appList.setOnItemLongClickListener { _, _, pos, _ -> showAppMenu(adapter.getItem(pos)); true }
@@ -782,6 +809,7 @@ class MainActivity : Activity() {
                     drawer.translationY = 0f
                     resetListToTop()
                     library.scrollTo(0, 0)
+                    applyBackdrop(0f)
                 }
             }.start()
         } else {
@@ -792,6 +820,7 @@ class MainActivity : Activity() {
             drawer.visibility = View.INVISIBLE
             resetListToTop()
             library.scrollTo(0, 0)
+            applyBackdrop(0f)
         }
     }
 
@@ -929,6 +958,7 @@ class MainActivity : Activity() {
         sideProgress = p
         val w = (if (root.width > 0) root.width else resources.displayMetrics.widthPixels).toFloat()
         homeLayer.translationX = -p * w
+        applyBackdrop(p)
         drawer.translationX = (1f - p) * w
     }
 
@@ -969,6 +999,7 @@ class MainActivity : Activity() {
     }
 
     private fun onSideClosed() {
+        applyBackdrop(0f)
         drawer.visibility = View.INVISIBLE
         drawer.translationX = 0f
         homeLayer.translationX = 0f
@@ -1027,6 +1058,7 @@ class MainActivity : Activity() {
                     vx > flick -> false
                     else -> sideProgress > 0.5f
                 }
+                if (open != drawerOpen) root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 if (open) {
                     if (!drawerOpen) {
                         drawerOpen = true
@@ -1402,7 +1434,7 @@ class MainActivity : Activity() {
         library.iconFor = { app, size -> icons.drawable(app.key, size, libraryIconStyle()) }
         library.onLaunch = { app, view -> launch(app, view) }
         library.onAppLongPress = { app -> showAppMenu(app) }
-        library.onOpenFolder = { group -> openFolder(group) }
+        library.onOpenFolder = { group, from -> openFolder(group, from) }
         folder.setOnClickListener { closeFolder(animate = true) }
     }
 
@@ -1473,7 +1505,7 @@ class MainActivity : Activity() {
     }
 
     /** Abre uma categoria: todos os apps dela, em grade, como uma pasta do iPhone. */
-    private fun openFolder(group: LibraryView.Group) {
+    private fun openFolder(group: LibraryView.Group, from: View? = null) {
         folderTitle.text = group.title
         folderGrid.removeAllViews()
         val iconPx = dp(FOLDER_ICON_DP)
@@ -1515,11 +1547,49 @@ class MainActivity : Activity() {
         folder.animate().cancel()
         folderPanel.animate().cancel()
         folder.alpha = 0f
-        folderPanel.scaleX = 0.9f
-        folderPanel.scaleY = 0.9f
+        folderPanel.alpha = 0f
+        folderPanel.translationX = 0f
+        folderPanel.translationY = 0f
+        folderPanel.scaleX = 1f
+        folderPanel.scaleY = 1f
         folder.visibility = View.VISIBLE
-        folder.animate().alpha(1f).setDuration(180).start()
-        folderPanel.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(DecelerateInterpolator(2f)).start()
+        root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        setFolderBlur(true)
+        // Espera o painel ser medido para "crescer" a partir do bloquinho tocado.
+        folderPanel.post {
+            if (from != null && from.isAttachedToWindow) {
+                val a = IntArray(2)
+                val b = IntArray(2)
+                from.getLocationOnScreen(a)
+                folderPanel.getLocationOnScreen(b)
+                folderPanel.translationX = (a[0] + from.width / 2f) - (b[0] + folderPanel.width / 2f)
+                folderPanel.translationY = (a[1] + from.height / 2f) - (b[1] + folderPanel.height / 2f)
+            }
+            folderPanel.scaleX = 0.25f
+            folderPanel.scaleY = 0.25f
+            folder.animate().alpha(1f).setDuration(200).start()
+            folderPanel.animate().alpha(1f).translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setDuration(420).setInterpolator(OvershootInterpolator(1.1f)).start()
+        }
+    }
+
+    /** Desfoca a Biblioteca atrás da categoria aberta (Android 12+). */
+    private fun setFolderBlur(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 31) return
+        folderBlur?.cancel()
+        if (!prefs.glassBlur) {
+            drawer.setRenderEffect(null)
+            return
+        }
+        val max = dp(FOLDER_BLUR_DP).toFloat()
+        folderBlur = ValueAnimator.ofFloat(if (on) 0f else max, if (on) max else 0f).apply {
+            duration = if (on) 260L else 180L
+            addUpdateListener {
+                val r = it.animatedValue as Float
+                drawer.setRenderEffect(if (r < 0.5f) null else RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP))
+            }
+            start()
+        }
     }
 
     private fun closeFolder(animate: Boolean) {
@@ -1527,10 +1597,61 @@ class MainActivity : Activity() {
         folder.animate().cancel()
         folderPanel.animate().cancel()
         if (animate) {
-            folderPanel.animate().scaleX(0.92f).scaleY(0.92f).setDuration(160).start()
-            folder.animate().alpha(0f).setDuration(160).withEndAction { folder.visibility = View.GONE }.start()
+            setFolderBlur(false)
+            folderPanel.animate().scaleX(0.85f).scaleY(0.85f).alpha(0f)
+                .setInterpolator(DecelerateInterpolator()).setDuration(180).start()
+            folder.animate().alpha(0f).setDuration(180).withEndAction { folder.visibility = View.GONE }.start()
         } else {
+            folderBlur?.cancel()
+            if (Build.VERSION.SDK_INT >= 31) drawer.setRenderEffect(null)
             folder.visibility = View.GONE
+        }
+    }
+
+    // ------------------------------------------------------------------ Liquid Glass
+
+    private fun setupGlass() {
+        findViewById<View>(R.id.searchBar).background = GlassDrawable(this, 26f, 0x17FFFFFF)
+        defaultBanner.background = GlassDrawable(this, 22f, 0x24FFFFFF)
+        homeSearch.background = GlassDrawable(this, 20f, 0x2BFFFFFF)
+        letterBubble.background = GlassDrawable(this, 34f, 0xD91C1C21.toInt())
+        updateGlassTints()
+        if (Build.VERSION.SDK_INT >= 31) {
+            val listener = java.util.function.Consumer<Boolean> { enabled ->
+                blurSupported = enabled && prefs.glassBlur
+                updateGlassTints()
+                backdropRadius = -1
+                applyBackdrop(backdropLevel)
+            }
+            blurListener = listener
+            try {
+                windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener)
+            } catch (_: Exception) {
+                blurSupported = false
+            }
+        }
+    }
+
+    /** Com desfoque, o vidro pode ser mais transparente; sem ele, mais escuro para ler bem. */
+    private fun updateGlassTints() {
+        drawer.setBackgroundColor(if (blurSupported) DRAWER_TINT_BLUR else DRAWER_TINT_SOLID)
+        val inApp = Build.VERSION.SDK_INT >= 31 && prefs.glassBlur
+        folder.setBackgroundColor(if (inApp) FOLDER_TINT_BLUR else FOLDER_TINT_SOLID)
+        findViewById<View>(R.id.folderScroll).background = GlassDrawable(
+            this, 32f, if (inApp) GlassDrawable.PANEL_TINT_BLUR else GlassDrawable.PANEL_TINT_SOLID,
+        )
+    }
+
+    /** 0 = papel de parede nítido (tela inicial), 1 = totalmente desfocado (gaveta). */
+    private fun applyBackdrop(level: Float) {
+        backdropLevel = level
+        if (Build.VERSION.SDK_INT < 31) return
+        val radius = if (blurSupported) (level * dp(BACKDROP_BLUR_DP)).toInt() else 0
+        if (radius == backdropRadius) return
+        backdropRadius = radius
+        try {
+            window.setBackgroundBlurRadius(radius)
+        } catch (_: Exception) {
         }
     }
 
@@ -1725,34 +1846,13 @@ class MainActivity : Activity() {
         homeDrag = HomeDrag.NONE
         val hiddenCount = prefs.hidden.count { byKey.containsKey(it) }
         val items = ArrayList<Sheet.Item>()
-        items += Sheet.Item(
-            getString(R.string.settings_recents),
-            detail = getString(if (hasUsageAccess()) R.string.recents_full else R.string.recents_basic),
-        ) { openUsageAccessSettings() }
+
+        // Aparência
         items += Sheet.Item(getString(R.string.settings_drawer_style), detail = drawerStyleLabel(), keepOpen = true) { detail ->
             blocksStyle = !blocksStyle
             prefs.blocksStyle = blocksStyle
             detail.text = drawerStyleLabel()
             applyDrawerStyle()
-        }
-        items += Sheet.Item(getString(R.string.settings_open), detail = openLabel(), keepOpen = true) { detail ->
-            openSideways = !openSideways
-            prefs.openSideways = openSideways
-            detail.text = openLabel()
-            updateEdge()
-            renderFavorites()
-        }
-        if (!blocksStyle && !openSideways) {
-            items += Sheet.Item(getString(R.string.settings_edge), detail = yesNo(edgeEnabled), keepOpen = true) { detail ->
-                edgeEnabled = !edgeEnabled
-                prefs.edgeScroll = edgeEnabled
-                detail.text = yesNo(edgeEnabled)
-                updateEdge()
-            }
-        }
-        items += Sheet.Item(getString(R.string.settings_swipe_down), detail = swipeDownLabel(), keepOpen = true) { detail ->
-            prefs.swipeDownSearch = !prefs.swipeDownSearch
-            detail.text = swipeDownLabel()
         }
         items += Sheet.Item(getString(R.string.settings_icons), detail = iconStyleLabel(), keepOpen = true) { detail ->
             val styles = IconCache.Style.entries
@@ -1762,20 +1862,62 @@ class MainActivity : Activity() {
             adapter.notifyDataSetChanged()
             renderFavorites()
             loadIconsAsync()
+            if (blocksStyle) library.refresh()
         }
-        items += Sheet.Item(getString(R.string.settings_keyboard), detail = yesNo(prefs.autoKeyboard), keepOpen = true) { detail ->
+        items += Sheet.Item(getString(R.string.settings_glass), detail = yesNo(prefs.glassBlur), keepOpen = true) { detail ->
+            prefs.glassBlur = !prefs.glassBlur
+            detail.text = yesNo(prefs.glassBlur)
+            blurSupported = Glass.blurAvailable(this)
+            updateGlassTints()
+            backdropRadius = -1
+            applyBackdrop(backdropLevel)
+        }
+        items += Sheet.Item(getString(R.string.settings_home_search), detail = yesNo(prefs.homeSearchPill), keepOpen = true) { detail ->
+            prefs.homeSearchPill = !prefs.homeSearchPill
+            detail.text = yesNo(prefs.homeSearchPill)
+            homeSearch.visibility = if (prefs.homeSearchPill) View.VISIBLE else View.INVISIBLE
+        }
+
+        // Gestos
+        items += Sheet.Item(getString(R.string.settings_open), detail = openLabel(), group = 1, keepOpen = true) { detail ->
+            openSideways = !openSideways
+            prefs.openSideways = openSideways
+            detail.text = openLabel()
+            updateEdge()
+            renderFavorites()
+        }
+        items += Sheet.Item(getString(R.string.settings_swipe_down), detail = swipeDownLabel(), group = 1, keepOpen = true) { detail ->
+            prefs.swipeDownSearch = !prefs.swipeDownSearch
+            detail.text = swipeDownLabel()
+        }
+        if (!blocksStyle && !openSideways) {
+            items += Sheet.Item(getString(R.string.settings_edge), detail = yesNo(edgeEnabled), group = 1, keepOpen = true) { detail ->
+                edgeEnabled = !edgeEnabled
+                prefs.edgeScroll = edgeEnabled
+                detail.text = yesNo(edgeEnabled)
+                updateEdge()
+            }
+        }
+        items += Sheet.Item(getString(R.string.settings_keyboard), detail = yesNo(prefs.autoKeyboard), group = 1, keepOpen = true) { detail ->
             prefs.autoKeyboard = !prefs.autoKeyboard
             detail.text = yesNo(prefs.autoKeyboard)
         }
-        items += Sheet.Item(getString(R.string.settings_hidden), detail = hiddenCount.toString()) { showHiddenApps() }
-        items += Sheet.Item(getString(R.string.settings_add_widget), group = 1) { showWidgetPicker() }
-        items += Sheet.Item(getString(R.string.settings_wallpaper), group = 1) {
+        items += Sheet.Item(
+            getString(R.string.settings_recents),
+            detail = getString(if (hasUsageAccess()) R.string.recents_full else R.string.recents_basic),
+            group = 1,
+        ) { openUsageAccessSettings() }
+
+        // Apps e tela
+        items += Sheet.Item(getString(R.string.settings_hidden), detail = hiddenCount.toString(), group = 2) { showHiddenApps() }
+        items += Sheet.Item(getString(R.string.settings_add_widget), group = 2) { showWidgetPicker() }
+        items += Sheet.Item(getString(R.string.settings_wallpaper), group = 2) {
             safeStart(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), getString(R.string.settings_wallpaper)))
         }
         if (!isDefaultHome()) {
-            items += Sheet.Item(getString(R.string.settings_default), group = 1) { requestDefaultHome() }
+            items += Sheet.Item(getString(R.string.settings_default), group = 2) { requestDefaultHome() }
         }
-        items += Sheet.Item(getString(R.string.settings_android), group = 1) { safeStart(Intent(Settings.ACTION_SETTINGS)) }
+        items += Sheet.Item(getString(R.string.settings_android), group = 2) { safeStart(Intent(Settings.ACTION_SETTINGS)) }
         sheet.show(getString(R.string.settings_title), items)
     }
 
@@ -1854,6 +1996,12 @@ class MainActivity : Activity() {
         private const val RECENTLY_ADDED_MS = 14L * 24 * 60 * 60 * 1000
         private const val FOLDER_COLUMNS = 4
         private const val FOLDER_ICON_DP = 56
+        private const val FOLDER_BLUR_DP = 14
+        private const val BACKDROP_BLUR_DP = 40
+        private const val DRAWER_TINT_BLUR = 0x8C050507.toInt()
+        private const val DRAWER_TINT_SOLID = 0xE8070709.toInt()
+        private const val FOLDER_TINT_BLUR = 0xA6000000.toInt()
+        private const val FOLDER_TINT_SOLID = 0xF5050507.toInt()
         /** Largura da faixa na borda direita que começa a rolagem. */
         private const val EDGE_ZONE_DP = 36
 

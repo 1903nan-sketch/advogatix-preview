@@ -1,14 +1,11 @@
 package com.lista.launcher
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -29,7 +26,8 @@ class LibraryView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     var iconFor: (AppEntry, Int) -> Drawable? = { _, _ -> null }
     var onLaunch: (AppEntry, View) -> Unit = { _, _ -> }
     var onAppLongPress: (AppEntry) -> Unit = {}
-    var onOpenFolder: (Group) -> Unit = {}
+    /** [from] é o bloquinho tocado: a categoria "cresce" a partir dele. */
+    var onOpenFolder: (Group, View) -> Unit = { _, _ -> }
 
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var groups: List<Group> = emptyList()
@@ -74,10 +72,7 @@ class LibraryView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     private fun buildGroup(group: Group, box: Int): View {
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val frame = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = box * 0.22f
-                setColor(0x1FFFFFFF)
-            }
+            background = GlassDrawable(context, radiusDp = box * 0.22f / density, tint = 0x1CFFFFFF)
         }
         column.addView(frame, LinearLayout.LayoutParams(box, box))
 
@@ -131,7 +126,7 @@ class LibraryView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         val holder = FrameLayout(context).apply {
             tag = "cluster:${group.title}"
             contentDescription = group.title
-            setOnClickListener { onOpenFolder(group) }
+            setOnClickListener { onOpenFolder(group, it) }
         }
         val g = cell * 0.14f
         val mini = ((cell - g) / 2f).toInt()
@@ -153,15 +148,6 @@ class LibraryView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         return holder
     }
 
-    /** Encolhe um pouco ao tocar, como no iPhone. Não consome o toque (o clique continua valendo). */
-    @SuppressLint("ClickableViewAccessibility")
-    private fun pressEffect(view: View) {
-        view.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
-            }
-            false
-        }
-    }
+    /** Toque "gelatina" do Liquid Glass. */
+    private fun pressEffect(view: View) = Glass.liquidPress(view, pressedScale = 0.88f)
 }

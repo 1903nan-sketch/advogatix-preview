@@ -3,7 +3,7 @@
 Tela inicial em forma de lista: o relógio, a data e os apps que você escolher, com ícones pequenos
 (coloridos, discretos em preto e branco ou sem ícones, nas opções).
 
-**APK pronto:** [`apk/Lista-Launcher-1.7.apk`](apk/Lista-Launcher-1.7.apk) (~140 KB, Android 8.0 ou mais novo)
+**APK pronto:** [`apk/Lista-Launcher-1.8.apk`](apk/Lista-Launcher-1.8.apk) (~140 KB, Android 8.0 ou mais novo)
 
 | Tela inicial | Biblioteca (Blocos) | Categoria aberta | Lista |
 |---|---|---|---|
@@ -15,6 +15,17 @@ Tela inicial em forma de lista: o relógio, a data e os apps que você escolher,
 2. Se pedir, permita "instalar apps desconhecidos" para o navegador ou gerenciador de arquivos.
 3. Abra o **Lista** e toque no aviso "Toque para usar o Lista como tela inicial"
    (ou vá em Configurações → Apps → Apps padrão → App de tela inicial).
+
+## Visual "Liquid Glass"
+
+- Barra de busca, caixas da Biblioteca, categoria aberta, menus e o botão "Pesquisar" da tela
+  inicial são de vidro: translúcidos, com reflexo no alto e borda que brilha.
+- No Android 12 ou mais novo (quando o aparelho permite), o papel de parede fica desfocado atrás
+  da gaveta, os menus desfocam o que está atrás e a categoria aberta desfoca a Biblioteca.
+  Sem esse recurso, o vidro fica mais escuro para continuar legível.
+- Toques "gelatina": os itens encolhem ao apertar e voltam com um leve quique; a categoria abre
+  crescendo a partir da caixa tocada.
+- Dá para desligar o desfoque em: segurar a tela inicial → Efeito vidro.
 
 ## Gaveta de apps: Blocos ou Lista
 

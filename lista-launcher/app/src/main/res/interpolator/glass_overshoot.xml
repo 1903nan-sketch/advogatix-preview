@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Leve "quique" ao chegar, como o vidro líquido do iOS. -->
+<overshootInterpolator xmlns:android="http://schemas.android.com/apk/res/android" android:tension="0.9" />

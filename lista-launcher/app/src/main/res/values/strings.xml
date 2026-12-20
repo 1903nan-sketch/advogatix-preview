@@ -49,6 +49,9 @@
     <string name="cat_games">Jogos</string>
     <string name="cat_utilities">Utilitários</string>
     <string name="cat_other">Outros</string>
+    <string name="home_search">Pesquisar</string>
+    <string name="settings_glass">Efeito vidro (desfoque)</string>
+    <string name="settings_home_search">Botão Pesquisar na tela inicial</string>
     <string name="settings_icons">Ícones</string>
     <string name="icons_color">Coloridos</string>
     <string name="icons_mono">Discretos</string>

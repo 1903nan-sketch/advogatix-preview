@@ -127,10 +127,27 @@ class Sheet(private val activity: Activity) {
     }
 
     private fun present(dialog: Dialog, root: View, keyboard: Boolean) {
+        // Liquid Glass: o painel é de vidro e o que fica atrás dele é desfocado (Android 12+).
+        val blur = Glass.blurAvailable(activity)
+        root.background = GlassDrawable(
+            activity,
+            radiusDp = 28f,
+            tint = if (blur) GlassDrawable.PANEL_TINT_BLUR else GlassDrawable.PANEL_TINT_SOLID,
+            topCornersOnly = true,
+        )
+        root.findViewById<View>(R.id.input)?.background = GlassDrawable(activity, 26f, 0x14FFFFFF, shine = 0.7f)
         dialog.setContentView(root)
         dialog.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.BOTTOM)
+            if (blur && Build.VERSION.SDK_INT >= 31) {
+                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                attributes = attributes.apply {
+                    blurBehindRadius = (BLUR_BEHIND_DP * activity.resources.displayMetrics.density).toInt()
+                    dimAmount = 0.3f
+                }
+                navigationBarColor = GlassDrawable.PANEL_TINT_BLUR
+            }
             setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                     if (keyboard) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE else 0,
@@ -150,6 +167,10 @@ class Sheet(private val activity: Activity) {
             insets
         }
         dialog.show()
+    }
+
+    private companion object {
+        const val BLUR_BEHIND_DP = 18
     }
 }
 

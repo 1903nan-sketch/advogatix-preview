@@ -13,8 +13,8 @@ android {
         applicationId = "com.lista.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
 
     // Chave de depuração versionada no repositório, para que qualquer build

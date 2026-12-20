@@ -51,6 +51,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_OPEN_SIDEWAYS, true)
         set(value) = sp.edit().putBoolean(KEY_OPEN_SIDEWAYS, value).apply()
 
+    /** Desfoque do "Liquid Glass" (o sistema também precisa permitir). */
+    var glassBlur: Boolean
+        get() = sp.getBoolean(KEY_GLASS_BLUR, true)
+        set(value) = sp.edit().putBoolean(KEY_GLASS_BLUR, value).apply()
+
+    /** Botão "Pesquisar" de vidro na parte de baixo da tela inicial. */
+    var homeSearchPill: Boolean
+        get() = sp.getBoolean(KEY_HOME_SEARCH, true)
+        set(value) = sp.edit().putBoolean(KEY_HOME_SEARCH, value).apply()
+
     var initialized: Boolean
         get() = sp.getBoolean(KEY_INITIALIZED, false)
         set(value) = sp.edit().putBoolean(KEY_INITIALIZED, value).apply()
@@ -88,6 +98,8 @@ class Prefs(context: Context) {
         const val KEY_WIDGETS = "widgets"
         const val KEY_BLOCKS = "drawer_blocks"
         const val KEY_OPEN_SIDEWAYS = "open_sideways"
+        const val KEY_GLASS_BLUR = "glass_blur"
+        const val KEY_HOME_SEARCH = "home_search"
         const val MAX_HISTORY = 20
     }
 }
